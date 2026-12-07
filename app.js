@@ -246,9 +246,9 @@ function capoCard(a) {
     if (a.steps.some(s => s.changed)) {
       li.append(" ", useButton("usar estos acordes", `Poner ${symbols.join(" ")} en la progresión`, () => useProgression(symbols)));
     }
-    li.append(chartOf(a), continuityDetails(a.steps, symbols, TUNINGS[0].midis, a.capo));
-    // Con una intención de línea, la línea es la respuesta: se dice debajo, con
-    // los mismos números que tenía Rearmonizar.
+    li.append(chartOf(a.steps, { capo: a.capo, line: LINES.has(a.preset.id) }), continuityDetails(a.steps, symbols, TUNINGS[0].midis, a.capo));
+    // Con una intención de línea, la línea es la respuesta: se dice debajo,
+    // contada en movimientos.
     if (LINES.has(a.preset.id)) {
       li.append(
         el("p", { className: "line", textContent: `Voz de arriba: ${a.line.join(" → ")}` }),
@@ -278,7 +278,7 @@ function capoCard(a) {
       row.append("→ ", withCapo(extChordSpan(ext, sh), withOpen, a.capo),
         ` (${ext.note} en ${ext.string} al aire)`,
         useButton("usar", `Poner ${ext.as} en lugar de ${pc.chord} en toda la progresión`,
-          () => useProgression(capoProg.map(s => (s === pc.chord ? ext.as : s)))));
+          () => useProgression(capoProgression.map(c => (c.symbol === pc.chord ? ext.as : c.symbol)))));
       exts.append(row);
     }
     const block = document.createElement("div");
@@ -290,7 +290,6 @@ function capoCard(a) {
 }
 
 let capoColors = new Map();
-let capoProg = []; // los símbolos de la progresión, para usar un color desde cualquier tarjeta
 let capoExtra = []; // cejillas que el ranking dejó fuera, en su orden
 const remainingCapoLabel = () =>
   `ver otra cejilla · ${capoExtra.length === 1 ? "queda una" : `quedan ${capoExtra.length}`}`;
@@ -329,7 +328,6 @@ function intentRow() {
 
 function renderCapo(progression) {
   capoProgression = progression;
-  capoProg = progression.map(c => c.symbol);
   capoColors = new Map(capoSuggestions(progression).map(cp => [cp.capo, cp]));
   // Sin la base de datos no hay digitaciones que elegir, así que queda el menú.
   const arrangements = db ? capoArrangements(db, progression, 7, capoPreset) : [];
@@ -363,24 +361,30 @@ capoList.addEventListener("click", e => {
 // si no, la figura del mástil no se parece a la que acabas de ver.
 function withCapo(span, position, capo) {
   if (!position) return span;
-  const frets = absoluteFrets(position).map(f => (f < 0 ? -1 : capo + f));
-  if (frets.some(f => f > MAX_FRET)) return span; // no cabe en el mástil del analizador
-  span.dataset.frets = frets.join(",");
-  span.dataset.capo = capo;
+  const frets = absoluteFrets(position);
+  if (frets.some(f => f + capo > MAX_FRET)) return span; // no cabe en el mástil del analizador
+  return markFrets(span, frets, capo);
+}
+
+// Lo que el analizador necesita para abrir un acorde en el mástil: los trastes
+// en su posición real (la cejilla más el traste de la forma), la cejilla y la
+// afinación si no es la estándar. Lo leen todos los clics (ver más abajo).
+function markFrets(span, frets, capo = 0, midis = TUNINGS[0].midis) {
+  span.dataset.frets = frets.map(f => (f < 0 ? -1 : f + capo)).join(",");
+  if (capo) span.dataset.capo = capo;
+  if (midis !== TUNINGS[0].midis) span.dataset.midis = midis.join(",");
   return span;
 }
 
-// La fila de diagramas del arreglo. Los trastes son relativos a la cejilla, que
-// es como se toca; al pulsar se carga en el mástil su posición real (la cejilla
-// más el traste), porque el analizador no sabe de cejillas y hay que darle lo
-// que de verdad suena.
-function chartOf(a) {
+// La fila de diagramas de un arreglo, de Cejilla o de Afinaciones. Los trastes
+// son relativos a la cejilla, que es como se toca; al pulsar, el analizador se
+// pone en ese setup (afinación y cejilla) y los trastes suenan a lo que dice la
+// tarjeta.
+function chartOf(steps, { capo = 0, midis, line = false }) {
   const chart = el("div", { className: "chart" });
-  for (const s of a.steps) {
+  for (const s of steps) {
     const step = el("div", { className: s.changed ? "step changed" : "step" });
-    const name = el("span", { className: "chord", textContent: s.sounding });
-    name.dataset.frets = s.frets.map(f => (f < 0 ? -1 : a.capo + f)).join(",");
-    name.dataset.capo = a.capo;
+    const name = markFrets(el("span", { className: "chord", textContent: s.sounding }), s.frets, capo, midis);
     name.dataset.root = rootOf(s.sounding);
     const svg = document.createElement("span");
     svg.innerHTML = shapeSvg(s.position);
@@ -388,7 +392,7 @@ function chartOf(a) {
     // cuando se persigue una línea, las cuerdas al aire en lo demás.
     step.append(name, svg, el("span", {
       className: "top",
-      textContent: LINES.has(a.preset.id) ? s.topNote : s.open ? `${s.open} al aire` : "sin cuerdas al aire",
+      textContent: line ? s.topNote : s.open ? `${s.open} al aire` : "sin cuerdas al aire",
     }));
     chart.append(step);
   }
@@ -484,25 +488,7 @@ function retuneCard(a) {
   if (a.steps.some(s => s.changed)) {
     li.append(" ", useButton("usar estos acordes", `Poner ${symbols.join(" ")} en la progresión`, () => useProgression(symbols)));
   }
-  const chart = el("div", { className: "chart" });
-  for (const s of a.steps) {
-    const step = el("div", { className: s.changed ? "step changed" : "step" });
-    const name = el("span", { className: "chord", textContent: s.sounding });
-    // El clic lleva el setup consigo: el analizador se pone en esa afinación,
-    // con su cejilla, y los trastes suenan a lo que dice la tarjeta.
-    name.dataset.frets = s.frets.map(f => (f < 0 ? -1 : f + a.capo)).join(",");
-    name.dataset.midis = a.tuning.midis.join(",");
-    if (a.capo) name.dataset.capo = a.capo;
-    name.dataset.root = rootOf(s.sounding);
-    const svg = document.createElement("span");
-    svg.innerHTML = shapeSvg(s.position);
-    step.append(name, svg, el("span", {
-      className: "top",
-      textContent: s.open ? `${s.open} al aire` : "sin cuerdas al aire",
-    }));
-    chart.append(step);
-  }
-  li.append(chart);
+  li.append(chartOf(a.steps, { capo: a.capo, midis: a.tuning.midis }));
   // Los drones: lo que la afinación deja sonando de fondo, dicho con
   // palabras, que en el mapa de voces queda repartido entre filas.
   const held = drones(a.steps, a.tuning.midis, a.capo);
@@ -561,7 +547,6 @@ function retuneCard(a) {
 }
 
 function renderRetune(progression) {
-  retuneProg = progression;
   const candidates = [...TUNINGS, ...(custom.midis ? [{ ...custom, notes: custom.midis.map(noteName).join(" ") }] : [])];
   const arrangements = tuningArrangements(progression, candidates);
   standardOpen = arrangements.find(a => a.tuning.id === "standard" && !a.capo)?.open ?? null;
@@ -582,10 +567,7 @@ function continuityDetails(steps, names, tuning = TUNINGS[0].midis, capo = 0, la
   const grid = el("div", { className: "voicegrid" });
   grid.style.setProperty("--cols", steps.length);
   names.forEach((name, k) => {
-    const head = el("span", { className: "chord head", textContent: name });
-    head.dataset.frets = steps[k].frets.map(f => (f < 0 ? -1 : f + capo)).join(",");
-    if (capo) head.dataset.capo = capo;
-    if (tuning !== TUNINGS[0].midis) head.dataset.midis = tuning.join(",");
+    const head = markFrets(el("span", { className: "chord head", textContent: name }), steps[k].frets, capo, tuning);
     head.style.gridColumn = k + 1;
     grid.append(head);
   });
@@ -791,9 +773,9 @@ board.addEventListener("click", e => {
 document.addEventListener("click", e => {
   const source = e.target.closest("[data-load], [data-frets]");
   if (!source) return;
-  // Las pestañas de rearmonización y cejilla traen su propia digitación —la que
+  // Los arreglos de Cejilla y Afinaciones traen su propia digitación —la que
   // hace la línea, la que deja cuerdas al aire—, así que se carga esa y no la
-  // primera que tenga la BD para ese acorde. La de cejilla trae además su traste.
+  // primera que tenga la BD para ese acorde, con su cejilla si la lleva.
   const position = source.dataset.frets ? null : loadablePosition(source.dataset.load);
   const frets = source.dataset.frets ? source.dataset.frets.split(",").map(Number)
     : position ? absoluteFrets(position)

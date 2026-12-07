@@ -2,13 +2,13 @@ import { optionsFor, detectKey } from "./rules.js";
 import { playablePositions, STRINGS } from "./guitar.js";
 import { noteName } from "./notes.js";
 
-// Rearmonizar la progresión entera en vez de acorde a acorde. La pestaña de
-// sustituciones da opciones sueltas; aquí se eligen unas cuantas que encajen
-// entre sí, y el criterio para encajar lo pone un sistema de costes con pesos:
-// cada preset premia un aspecto —la línea de arriba, el movimiento mínimo, las
-// notas comunes, las cuerdas al aire— y el mismo motor encuentra el arreglo que
-// mejor lo sirve. No hay una versión correcta: hay varias lecturas de la misma
-// progresión.
+// El motor de arreglos: un sistema de costes con pesos sobre lo que pasa entre
+// dos digitaciones. Cada preset premia un aspecto —la línea de arriba, el
+// movimiento mínimo, las notas comunes, las cuerdas al aire— y el mismo camino
+// mínimo encuentra el arreglo que mejor lo sirve. Lo usan Cejilla (con el
+// preset que elijas) y Afinaciones (con el resonante) a través de bestChain;
+// reharmonize, que además sustituye acordes con presupuesto, es la criba de
+// «una común». No hay una versión correcta: hay varias lecturas.
 //
 // Es un camino mínimo sobre un grafo por capas: cada hueco de la progresión
 // ofrece varios acordes, cada acorde varias digitaciones, y el coste de
@@ -58,6 +58,9 @@ export const PRESETS = [
   },
 ];
 
+// El preset por defecto de Cejilla y el único de Afinaciones y de «una común».
+export const RESONANT = PRESETS.find(p => p.id === "resonance");
+
 // ── Emparejamiento de voces ─────────────────────────────────────────────────
 //
 // Qué voz de un voicing se convierte en qué voz del siguiente. Con las notas
@@ -105,16 +108,20 @@ export function pairVoices(a, b) {
 }
 
 export const openStrings = frets => frets.filter(f => f === 0).length;
-const stillBetween = (a, b) => a.frets.reduce((n, f, i) => n + (f >= 0 && f === b.frets[i] ? 1 : 0), 0);
+export const stillBetween = (a, b) => a.frets.reduce((n, f, i) => n + (f >= 0 && f === b.frets[i] ? 1 : 0), 0);
 // Una nota quieta que además es al aire cuenta doble: no se toca ni al cambiar.
 const stillOpenBetween = (a, b) => a.frets.reduce((n, f, i) => n + (f === 0 && b.frets[i] === 0 ? 1 : 0), 0);
-export const commonBetween = (a, b) => [...a.pcs].filter(x => b.pcs.has(x)).length;
+// Va en el bucle más caliente de las búsquedas: contar sin crear arrays.
+export const commonBetween = (a, b) => {
+  let n = 0;
+  for (const x of a.pcs) if (b.pcs.has(x)) n++;
+  return n;
+};
 
 // Lo que cuesta encadenar dos digitaciones según el preset. Cada factor mide
 // una cosa y el peso dice cuánto importa; lo que pesa cero ni se calcula.
-// Lo comparte la pestaña de cejilla: su arreglo es este mismo coste con el
-// preset resonante, con la cejilla como dimensión extra de búsqueda.
-export function linkCost(prev, next, preset) {
+// Lo pagan todas las búsquedas: la de reharmonize y la de bestChain.
+function linkCost(prev, next, preset) {
   const w = preset.w;
   let cost = (w.hand ?? 0) * Math.abs(next.baseFret - prev.baseFret); // saltos de mano por el mástil
   if (w.topMove) {
@@ -277,8 +284,9 @@ export function reharmonize(db, progression, preset, maxVoicings = 5) {
 }
 
 // Qué tal ha salido la línea, para poder decirlo en pantalla en vez de que el
-// usuario lo deduzca de los nombres de nota.
-function lineStats(steps) {
+// usuario lo deduzca de los nombres de nota. Cada paso trae su `top` en lo que
+// suena de verdad.
+export function lineStats(steps) {
   const moves = steps.slice(1).map((s, i) => s.top - steps[i].top);
   return {
     moves: moves.length,
@@ -323,8 +331,8 @@ export function reharmonizations(db, progression) {
 
 // Camino mínimo por capas, sin presupuesto de cambios: cada capa ofrece sus
 // voicings, los enlaces los paga linkCost con el preset dado y cada nodo su
-// propio coste. Lo comparten la cejilla y las afinaciones; la rearmonización
-// tiene su Viterbi aparte porque además raciona cuántos acordes se cambian.
+// propio coste. Lo comparten la cejilla y las afinaciones; reharmonize tiene
+// su Viterbi aparte porque además raciona cuántos acordes se cambian.
 export function bestChain(layers, preset, nodeCost) {
   layers.forEach((layer, i) => {
     for (const n of layer) {
@@ -346,3 +354,21 @@ export function bestChain(layers, preset, nodeCost) {
   for (let n = layers.at(-1).reduce((a, b) => (b.total < a.total ? b : a)); n; n = n.from) chain.unshift(n);
   return chain;
 }
+
+// ── Arreglos de solo adornos: lo común a Cejilla y Afinaciones ─────────────
+
+// ponytail: peaje fijo por adornar, fuera del vocabulario de pesos; es el mando
+// de cuántos adornos salen, no parte del coste de encadenar.
+export const nodeCostFor = preset => n => -(preset.w.open ?? 0) * n.open + (n.rule ? 1 : 0);
+
+// Un nodo de capa: una digitación de un adorno (o del acorde tal cual), con lo
+// que el coste de nodo y la tarjeta necesitan saber de ella.
+export const layerNode = (v, option) => ({ ...v, open: openStrings(v.frets), sounding: option.chords[0], rule: option.rule });
+
+// Lo que se cuenta de una cadena elegida, sea cual sea su setup: su coste, las
+// cuerdas al aire y las notas que no se mueven de un acorde al siguiente.
+export const chainTotals = chain => ({
+  cost: chain.at(-1).total,
+  open: chain.reduce((n, x) => n + x.open, 0),
+  still: chain.slice(1).reduce((n, p, i) => n + stillBetween(chain[i], p), 0),
+});

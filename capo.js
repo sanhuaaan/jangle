@@ -1,6 +1,6 @@
 import { Chord, Note } from "tonal";
 import { qualityOf, transposeSymbol, intervalTo, optionsFor, isAdornment } from "./rules.js";
-import { openStrings, PRESETS, bestChain } from "./reharm.js";
+import { RESONANT, bestChain, nodeCostFor, layerNode, chainTotals, lineStats } from "./reharm.js";
 import { dbSpelling, playablePositions, MAX_FRET, STRINGS } from "./guitar.js";
 import { noteName } from "./notes.js";
 
@@ -73,7 +73,7 @@ export function capoSuggestions(progression, maxFret = 7) {
 // Medido (2026-11-22): las quince afinaciones con nombre caben en una sola
 // cejilla (Open G sin ella, CGCGCD en la 3, Open C en la 5…) y sobre catorce
 // progresiones ni uno de sus 1.201 colores faltaba en la pestaña Cejilla. Lo
-// que reafinar da de verdad es dónde suenan —bordón, registro, más cuerdas al
+// que reafinar da de verdad es dónde suenan —drones, registro, más cuerdas al
 // aire a la vez—, no qué colores. Null si no cabe en ninguna (una afinación
 // personalizada rara); puede devolver 8 a 11, más allá de lo que prueba Cejilla.
 export function colorCapo(midis) {
@@ -102,11 +102,7 @@ export function colorCapo(midis) {
 // a 12; lo que se dejaba eran 5 cambios en 42 versiones de línea y, en
 // continuidad y resonancia, casi siempre la línea cromática interna, que está en
 // Sustituciones a un clic.
-export const RESONANT = PRESETS.find(p => p.id === "resonance");
-
-// ponytail: peaje fijo por adornar, fuera del vocabulario de pesos; es el mando
-// de cuántos adornos salen, no parte del coste de encadenar.
-const nodeCostFor = preset => n => -(preset.w.open ?? 0) * n.open + (n.rule ? 1 : 0);
+export { RESONANT };
 
 // Para cada cejilla, el mejor arreglo que se puede tocar detrás de ella. Null si
 // la BD no da digitaciones para alguno de los acordes.
@@ -117,37 +113,29 @@ function arrangement(db, progression, capo, preset) {
       // Los trastes de la forma se cuentan desde la cejilla, así que lo que hay
       // que comprobar es dónde caen de verdad en el mástil.
       .filter(v => v.frets.every(f => capo + f <= MAX_FRET))
-      .map(v => ({ ...v, open: openStrings(v.frets), sounding: o.chords[0], rule: o.rule }))));
+      .map(v => layerNode(v, o))));
   if (layers.some(l => !l.length)) return null;
 
   const chain = bestChain(layers, preset, nodeCostFor(preset));
-  const still = chain.slice(1).reduce((n, p, i) =>
-    n + p.frets.filter((f, s) => f >= 0 && f === chain[i].frets[s]).length, 0);
-  // La voz de arriba en lo que suena: la forma se toca desde la cejilla.
-  const tops = chain.map(n => n.top + capo);
-  const moves = tops.slice(1).map((t, i) => t - tops[i]);
+  const steps = chain.map((n, i) => ({
+    sounding: n.sounding,
+    shape: n.symbol,
+    position: n.position,
+    frets: n.frets,
+    open: n.open,
+    // La voz de arriba en lo que suena: la forma se toca desde la cejilla.
+    top: n.top + capo,
+    topNote: noteName(n.top + capo),
+    rule: n.rule,
+    changed: n.sounding !== progression[i].symbol,
+  }));
   return {
     capo,
     preset,
-    cost: chain.at(-1).total,
-    steps: chain.map((n, i) => ({
-      sounding: n.sounding,
-      shape: n.symbol,
-      position: n.position,
-      frets: n.frets,
-      open: n.open,
-      top: tops[i],
-      topNote: noteName(tops[i]),
-      rule: n.rule,
-      changed: n.sounding !== progression[i].symbol,
-    })),
-    open: chain.reduce((n, x) => n + x.open, 0),
-    still,
-    line: tops.map(noteName),
-    moves: moves.length,
-    conjunct: moves.filter(d => d && Math.abs(d) <= 2).length,
-    held: moves.filter(d => d === 0).length,
-    leaps: moves.filter(d => Math.abs(d) > 4).length,
+    ...chainTotals(chain),
+    steps,
+    line: steps.map(s => s.topNote),
+    ...lineStats(steps),
   };
 }
 

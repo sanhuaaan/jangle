@@ -2,7 +2,7 @@ import { pairVoices, commonBetween } from "./reharm.js";
 import { noteName } from "./notes.js";
 
 // Mapa de continuidad: qué notas se quedan y cuáles se mueven a lo largo de un
-// arreglo, voz a voz. No calcula nada que Rearmonizar no calcule ya —el
+// arreglo, voz a voz. No calcula nada que el motor no calcule ya —el
 // emparejamiento de voces es pairVoices y las notas comunes commonBetween—:
 // lo que añade es seguir cada voz de acorde en acorde, para ver las líneas que
 // atraviesan la progresión entera. De ahí sale la sensación de que una

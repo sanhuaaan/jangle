@@ -89,8 +89,8 @@ export function findShape(db, symbol) {
 
 // Digitaciones de la BD que caben en el mástil, cada una con lo que hace falta
 // para encadenarlas: los trastes absolutos, la voz superior (la nota que más
-// suena) y dónde cae la mano. Es de lo que parten tanto la rearmonización como
-// la búsqueda de cuerdas al aire, así que el criterio de "esto es tocable" vive
+// suena) y dónde cae la mano. Es de lo que parten tanto los arreglos de Cejilla
+// como la criba de «una común», así que el criterio de "esto es tocable" vive
 // aquí, junto a MAX_FRET, y no en cada una por su cuenta.
 export function playablePositions(db, symbol, max = Infinity) {
   const shape = db && findShape(db, symbol);

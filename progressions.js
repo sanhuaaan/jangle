@@ -1,6 +1,6 @@
 import { Chord, Note } from "tonal";
 import { parseProgression, detectKey, transposeSymbol, intervalTo } from "./rules.js";
-import { reharmonize, PRESETS } from "./reharm.js";
+import { reharmonize, RESONANT } from "./reharm.js";
 import { KEYS } from "./notes.js";
 
 // Una progresión común para empezar a componer. Las pestañas consumen una
@@ -19,7 +19,7 @@ import { KEYS } from "./notes.js";
 // familia s no distingue sus2 de sus4: para partir de algo, sus2, y que la
 // pestaña de sustituciones lo cambie si hace falta.
 const FAMILY = { M: "", m: "m", d: "dim", a: "aug", s: "sus2", 5: "5" };
-export const parseSignature = sig => sig.split(".").map(t => [parseInt(t, 10), t.slice(-1)]);
+const parseSignature = sig => sig.split(".").map(t => [parseInt(t, 10), t.slice(-1)]);
 
 // Em C D G y C D G Em son el mismo bucle empezado en otro sitio, y en el tomo la
 // mitad de las firmas frecuentes son rotaciones de otra. Para elegir se funden
@@ -155,8 +155,6 @@ export function related(chords, from) {
   return a.some(x => b.includes(x)) && a[0] !== b[0] && rot(a) !== rot(b);
 }
 
-const RESONANCE = PRESETS.find(p => p.id === "resonance");
-
 // Sugerencias en un tono: se sortean `draw` bucles por frecuencia, se realizan
 // y se ordenan por las cuerdas al aire por acorde del mejor arreglo resonante,
 // que es lo que mide cuánto da de sí la progresión una vez adornada. Sin la BD
@@ -176,7 +174,7 @@ export function propose(db, data, { key, minor = false, length = 4, rare = 0.25,
     try { prog = parseProgression(chords.join(" ")); } catch { continue; }
     let open = null;
     if (db) {
-      const v = reharmonize(db, prog, RESONANCE);
+      const v = reharmonize(db, prog, RESONANT);
       if (!v) continue; // algún acorde sin digitación en la BD (los de quinta, por ejemplo)
       open = v.open / v.steps.length;
     }

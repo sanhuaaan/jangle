@@ -1,6 +1,6 @@
 import { Chord, Note } from "tonal";
 import { TUNINGS, MAX_FRET } from "./guitar.js";
-import { openStrings, PRESETS, bestChain } from "./reharm.js";
+import { RESONANT, bestChain, nodeCostFor, layerNode, chainTotals } from "./reharm.js";
 import { optionsFor, isAdornment } from "./rules.js";
 
 // Genera digitaciones para un acorde en una afinación cualquiera. Es lo que
@@ -106,11 +106,20 @@ export function generateShapes(symbol, tuning = TUNINGS[0].midis, max = Infinity
 
 // ── Qué afinación le sienta mejor a una progresión ──────────────────────────
 
-const RESONANT = PRESETS.find(p => p.id === "resonance");
-
-// El mismo peaje fijo por adornar que usa la cejilla: el mando de cuántos
-// adornos salen, fuera del vocabulario de pesos.
-const nodeCost = n => -RESONANT.w.open * n.open + (n.rule ? 1 : 0);
+// Generar es lo caro (cientos de ms por envío) y depende solo del símbolo y
+// del setup, que se repiten entre huecos, entre afinaciones con la misma cejilla
+// y entre envíos: se guarda para toda la sesión. Crece con los símbolos que se
+// usan, que son pocos.
+const shapeCache = new Map();
+function shapesFor(symbol, virtual, capo) {
+  const key = `${symbol}|${virtual.join()}|${capo}`;
+  if (!shapeCache.has(key)) {
+    shapeCache.set(key, generateShapes(symbol, virtual)
+      // Los trastes son relativos a la cejilla: que no se salgan del mástil.
+      .filter(v => v.frets.every(f => f + capo <= MAX_FRET)));
+  }
+  return shapeCache.get(key);
+}
 
 // El mejor arreglo de la progresión en cada setup candidato: una afinación y,
 // si trae `capo`, una cejilla en ese traste. Cada capa son los adornos del
@@ -129,32 +138,18 @@ export function tuningArrangements(progression, tunings, max = 120) {
   for (const tuning of tunings) {
     const capo = tuning.capo ?? 0;
     const virtual = capo ? tuning.midis.map(m => m + capo) : tuning.midis;
-    // Los mismos símbolos se repiten entre huecos (el acorde y sus adornos):
-    // generar una sola vez por símbolo y afinación.
-    const cache = new Map();
-    const shapesFor = symbol => {
-      if (!cache.has(symbol)) {
-        cache.set(symbol, generateShapes(symbol, virtual)
-          // Los trastes son relativos a la cejilla: que no se salgan del mástil.
-          .filter(v => v.frets.every(f => f + capo <= MAX_FRET)));
-      }
-      return cache.get(symbol);
-    };
     const layers = slotOptions.map(options => options
-      .flatMap(o => shapesFor(o.chords[0])
-        .map(v => ({ ...v, open: openStrings(v.frets), sounding: o.chords[0], rule: o.rule })))
+      .flatMap(o => shapesFor(o.chords[0], virtual, capo).map(v => layerNode(v, o)))
       // ponytail: recorte por resonancia antes del camino mínimo; si algún día
       // el preset deja de premiar el aire, recortar por lo que premie
       .sort((a, b) => b.open - a.open)
       .slice(0, max));
     if (layers.some(l => !l.length)) continue;
-    const chain = bestChain(layers, RESONANT, nodeCost);
-    const still = chain.slice(1).reduce((n, p, i) =>
-      n + p.frets.filter((f, s) => f >= 0 && f === chain[i].frets[s]).length, 0);
+    const chain = bestChain(layers, RESONANT, nodeCostFor(RESONANT));
     out.push({
       tuning,
       capo,
-      cost: chain.at(-1).total,
+      ...chainTotals(chain),
       steps: chain.map((n, i) => ({
         sounding: n.sounding,
         changed: n.sounding !== progression[i].symbol,
@@ -162,8 +157,6 @@ export function tuningArrangements(progression, tunings, max = 120) {
         frets: n.frets,
         open: n.open,
       })),
-      open: chain.reduce((n, x) => n + x.open, 0),
-      still,
     });
   }
   return out.sort((a, b) => a.cost - b.cost);
