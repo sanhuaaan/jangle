@@ -418,3 +418,13 @@ con la afinación y cejilla de cada tarjeta, así que el mismo mapa vale en las 
 **Lo que queda abierto:** marcar en el propio diagrama (`shapeSvg`) qué cuerdas se quedan de un
 acorde al siguiente, que es la manera de llevarlo al mástil sin otro dibujo; y que el analizador
 del mástil, al cargar un voicing desde el mapa, resalte las notas que vienen del acorde anterior.
+
+## 12. Melodía — fase 1 hecha (2026-12-24)
+
+Entrada, edición y modelo de datos (`melody.js`, y la pestaña en app.js). La idea completa es armonizar
+una melodía fija, con un bajo que también puede serlo, construyendo con la guitarra las voces de en medio.
+
+**Lo que queda abierto:** los acordes del contexto tienen duración en el modelo pero no en la interfaz, así
+que falta decidir cómo se alinean con las notas (por tiempos, o acorde a nota si no hay ritmo); los
+silencios, que serían una entrada más de la línea y no un inicio guardado; y nombrar las notas del mástil según
+el centro tonal, que hoy salen siempre con la tabla de `NOTES`.

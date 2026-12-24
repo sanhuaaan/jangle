@@ -57,14 +57,14 @@
        el resto abre a saco, como antes. */
     :root { interpolate-size: allow-keywords; }
     #subs details::details-content, #capo details::details-content, #retune details::details-content,
-    #summary details::details-content {
+    #melody details::details-content, #summary details::details-content {
       block-size: 0;
       overflow-y: clip;
       transition: block-size 0.25s ease, content-visibility 0.25s allow-discrete;
     }
     #subs details[open]::details-content, #capo details[open]::details-content,
     #retune details[open]::details-content,
-    #summary details[open]::details-content, #song-box[open]::details-content,
+    #melody details[open]::details-content, #summary details[open]::details-content, #song-box[open]::details-content,
     #library-box[open]::details-content { block-size: auto; }
     h1 { font-size: 1.4rem; }
     .tabs { display: flex; gap: 0.25rem; margin-top: 1.75rem; border-bottom: var(--line) solid var(--separator); }
@@ -76,9 +76,11 @@
     }
     #tab-subs:checked ~ .tabs label[for="tab-subs"],
     #tab-capo:checked ~ .tabs label[for="tab-capo"],
-    #tab-retune:checked ~ .tabs label[for="tab-retune"] { background: var(--panel); color: var(--text); }
-    #subs, #capo, #retune { display: none; list-style: none; padding: 0; }
-    #tab-subs:checked ~ #subs, #tab-capo:checked ~ #capo, #tab-retune:checked ~ #retune { display: block; animation: fade-in 0.2s ease; }
+    #tab-retune:checked ~ .tabs label[for="tab-retune"],
+    #tab-melody:checked ~ .tabs label[for="tab-melody"] { background: var(--panel); color: var(--text); }
+    #subs, #capo, #retune, #melody { display: none; list-style: none; padding: 0; }
+    #tab-subs:checked ~ #subs, #tab-capo:checked ~ #capo, #tab-retune:checked ~ #retune,
+    #tab-melody:checked ~ #melody { display: block; animation: fade-in 0.2s ease; }
     /* Estados vacíos: qué hace cada pestaña mientras no hay progresión. */
     #subs:empty::before, #capo:empty::before, #retune:empty::before {
       display: block; padding: 1rem 0; font-size: 0.85rem; color: var(--muted);
@@ -274,20 +276,20 @@
     .chord:hover .tip, .part:hover .tip { display: flex; }
     .tip svg { width: 4.5rem; height: auto; }
     #error { color: var(--error); }
-    #board { overflow-x: auto; margin: 0.75rem 0; }
-    #board svg { width: 100%; min-width: 30rem; max-width: 100%; height: auto; color: #b9b9cc; touch-action: manipulation; }
-    #board .cell { cursor: pointer; }
-    #board .cell:hover { fill: currentColor; fill-opacity: 0.14; }
-    #board .note circle { fill: var(--accent); stroke: none; }
-    #board .note text { fill: #fff; font-family: system-ui, sans-serif; }
-    #board .note.open circle { fill: var(--panel); stroke: var(--accent); stroke-width: 1.5; }
-    #board .note.open text { fill: var(--accent-soft); }
-    #board .note.root circle { fill: var(--green); }
-    #board .note.root.open circle { fill: var(--panel); stroke: var(--green); }
-    #board .note.root.open text { fill: #6fc79c; }
-    #board .muted, #board .fret-no { fill: currentColor; opacity: 0.45; }
-    #board .capo { fill: var(--muted); opacity: 0.5; }
-    #board .degree { fill: var(--accent-soft); font-family: ui-monospace, monospace; }
+    .board { overflow-x: auto; margin: 0.75rem 0; }
+    .board svg { width: 100%; min-width: 30rem; max-width: 100%; height: auto; color: #b9b9cc; touch-action: manipulation; }
+    .board .cell { cursor: pointer; }
+    .board .cell:hover { fill: currentColor; fill-opacity: 0.14; }
+    .board .note circle { fill: var(--accent); stroke: none; }
+    .board .note text { fill: #fff; font-family: system-ui, sans-serif; }
+    .board .note.open circle { fill: var(--panel); stroke: var(--accent); stroke-width: 1.5; }
+    .board .note.open text { fill: var(--accent-soft); }
+    .board .note.root circle { fill: var(--green); }
+    .board .note.root.open circle { fill: var(--panel); stroke: var(--green); }
+    .board .note.root.open text { fill: #6fc79c; }
+    .board .muted, .board .fret-no { fill: currentColor; opacity: 0.45; }
+    .board .capo { fill: var(--muted); opacity: 0.5; }
+    .board .degree { fill: var(--accent-soft); font-family: ui-monospace, monospace; }
     /* El aviso de que el mástil no cargó existe en el HTML y el JS lo quita al
        arrancar; entre una cosa y otra se veía un instante. Que tarde en hacerse
        visible: si los módulos llegan, nunca se ve; si no (file://), aparece. */
@@ -390,6 +392,51 @@
     .voicegrid .note::after { content: "°"; display: inline-block; width: 0.55rem; visibility: hidden; }
     .voicegrid .open .note::after { visibility: visible; color: var(--text); }
     #summary .voices { margin: -0.5rem 0 1rem; }
+    /* Melodía: la secuencia como contorno. Cada nota baja lo que está por debajo
+       de la más aguda (--drop, en semitonos), así que la forma de la línea se ve
+       sin pentagrama; las largas saltan de renglón y se ven enteras. */
+    #melody form { margin: 0; max-width: 43rem; }
+    #melody .board { max-width: 43rem; margin: 0.5rem 0 0.25rem; }
+    .board .selected .note circle { fill: var(--green); }
+    .board .loose .note circle, .board .ghost .note circle {
+      fill: var(--panel); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 2.5 2;
+    }
+    .board .loose .note text, .board .ghost .note text { fill: var(--accent-soft); }
+    .board .loose.selected .note circle, .board .ghost .note circle { fill: var(--panel); stroke: var(--green); }
+    .board .ghost { opacity: 0.6; }
+    .board .tag { fill: var(--text); font-family: system-ui, sans-serif; }
+    #melody-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.75rem 0.3rem; list-style: none; padding: 0; margin: 0.75rem 0; }
+    #melody-line:empty::before { content: "Todavía no hay notas."; font-size: 0.85rem; color: var(--muted); }
+    #melody-line li { margin-top: calc(var(--drop) * var(--semitone)); }
+    #melody-line button {
+      display: flex; flex-direction: column; align-items: center; min-width: 2.9rem; padding: 0.25rem 0.4rem;
+      background: var(--panel); color: var(--text); border: var(--line) solid var(--border); line-height: 1.25;
+    }
+    #melody-line button:hover { background: var(--panel-high); border-color: var(--accent); }
+    #melody-line button[aria-pressed="true"] { border-color: var(--green); background: #22302a; }
+    #melody-line li.over button { border-color: var(--accent-soft); }
+    #melody-line small { font-size: 0.7rem; color: var(--muted); }
+    #melody-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--muted); }
+    #melody-edit[hidden] { display: none; }
+    #melody-edit button, #melody-edit select, #melody-edit input, #melody > .actions button, #melody-context button {
+      font-size: 0.85rem; padding: 0.2rem 0.55rem; background: var(--panel); color: var(--text); border: var(--line) solid var(--border);
+    }
+    #melody-edit select, #melody-key { border-radius: var(--radius); }
+    #melody-edit button:hover, #melody > .actions button:hover, #melody-context button:hover { background: var(--panel-high); border-color: var(--accent); }
+    #melody button:disabled { color: #8a8a99; border-color: var(--border); }
+    #melody-edit input { flex: 0 0 4rem; width: 4rem; }
+    #melody-edit .group { display: inline-flex; align-items: center; gap: 0.25rem; margin-right: 0.6rem; }
+    #melody-context { margin-top: 1rem; max-width: 43rem; }
+    #melody-context summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); width: fit-content; }
+    #melody-context summary:hover { color: var(--accent-soft); }
+    #melody-context label { display: block; margin: 0.6rem 0 0.2rem; font-size: 0.85rem; color: var(--muted); }
+    #melody-context .field { display: flex; gap: 0.4rem; }
+    #melody-context input { font-size: 0.95rem; padding: 0.3rem 0.6rem; min-width: 0; }
+    #melody-key { font-size: 0.85rem; padding: 0.25rem 0.5rem; background: var(--panel); color: var(--text); border: var(--line) solid var(--border); }
+    #melody-status { color: var(--error); }
+    #melody-status:empty { display: none; }
+    /* Cuatro pestañas no caben a tamaño normal en un móvil. */
+    @media (max-width: 30rem) { .tabs label { padding: 0.4rem 0.45rem; font-size: 0.85rem; } }
     .line { font-family: ui-monospace, monospace; font-size: 0.85rem; color: var(--accent-soft); margin: 0.2rem 0 0; }
 
     /* ── Banco de trabajo a dos columnas en pantalla ancha ─────────────────
@@ -452,7 +499,7 @@
       }
       /* Ahí no caben las 30rem de ancho mínimo: el mástil se encoge a la columna
          en vez de pedir scroll horizontal. */
-      #ident #board svg { min-width: 0; }
+      #ident .board svg { min-width: 0; }
       .tabs { margin-top: 0.25rem; }
       /* Las opciones de cada acorde, a dos columnas. */
       #subs .options { display: grid; grid-template-columns: 1fr 1fr; gap: 0 2.5rem; }
@@ -554,7 +601,7 @@
     <h2>Identificador de acordes</h2>
     <select id="tuning" title="Afinación del mástil"></select>
     <div id="custom-tuning" hidden></div>
-    <div id="board">
+    <div id="board" class="board">
       <p class="why placeholder">El mástil no ha cargado. Si has abierto el archivo directamente
         (<code>file://</code>), el navegador bloquea los módulos: sirve la carpeta con
         <code>python3 -m http.server 8123</code> y entra por <code>http://localhost:8123</code>.</p>
@@ -570,14 +617,64 @@
   <input type="radio" name="tab" id="tab-subs" checked hidden>
   <input type="radio" name="tab" id="tab-capo" hidden>
   <input type="radio" name="tab" id="tab-retune" hidden>
+  <input type="radio" name="tab" id="tab-melody" hidden>
   <nav class="tabs">
     <label for="tab-subs">Sustituciones</label>
     <label for="tab-capo">Cejilla</label>
     <label for="tab-retune">Afinaciones</label>
+    <label for="tab-melody">Melodía</label>
   </nav>
   <ul id="subs"></ul>
   <ul id="capo"></ul>
   <ul id="retune"></ul>
+  <section id="melody">
+    <p class="why">Una melodía nota a nota: la que canta alguien, la de un saxo o la que tocas tú. Pulsa en
+      el mástil o escríbela. No hace falta que quepa en la guitarra.</p>
+    <ol id="melody-line"></ol>
+    <div id="melody-edit" hidden>
+      <span class="group">
+        <button type="button" data-shift="-12" title="Una octava abajo">−8ª</button>
+        <button type="button" data-shift="-1" title="Un semitono abajo">−1</button>
+        <input id="melody-pitch" aria-label="Altura de la nota" autocomplete="off">
+        <button type="button" data-shift="1" title="Un semitono arriba">+1</button>
+        <button type="button" data-shift="12" title="Una octava arriba">+8ª</button>
+      </span>
+      <span class="group">
+        <button type="button" id="melody-left" title="Moverla antes">←</button>
+        <button type="button" id="melody-right" title="Moverla después">→</button>
+      </span>
+      <span class="group"><label for="melody-duration">dura</label> <select id="melody-duration"></select></span>
+      <span class="group">
+        <button type="button" id="melody-repeat" title="Poner otra igual detrás, para insertar en medio">Repetir</button>
+        <button type="button" id="melody-remove">Quitar</button>
+        <button type="button" id="melody-done">Listo</button>
+      </span>
+    </div>
+    <p id="melody-hint" class="why"></p>
+    <div id="melody-board" class="board"></div>
+    <form id="melody-form">
+      <input id="melody-text" placeholder="Ej.: D4 F#4 A4 C5" aria-label="Notas con su octava" autocomplete="off">
+      <button type="submit">Añadir</button>
+    </form>
+    <p id="melody-status" class="why" role="status"></p>
+    <p class="actions">
+      <button type="button" id="melody-undo">Deshacer</button>
+      <button type="button" id="melody-clear">Vaciar</button>
+    </p>
+    <details id="melody-context">
+      <summary>Contexto armónico (opcional)</summary>
+      <p class="why">Se guarda con la melodía. De momento no se analiza: es el punto de partida para armonizarla.</p>
+      <label for="melody-key">Centro tonal</label>
+      <select id="melody-key"></select>
+      <label for="melody-chords">Acordes</label>
+      <div class="field">
+        <input id="melody-chords" placeholder="Ej.: D Bm G A7" autocomplete="off">
+        <button type="button" id="melody-chords-use">Los de la progresión</button>
+      </div>
+      <label for="melody-bass">Línea de bajo, de otra voz</label>
+      <div class="field"><input id="melody-bass" placeholder="Ej.: D2 B1 G1 A1" autocomplete="off"></div>
+    </details>
+  </section>
   </main>
   <script type="module" src="./app.js"></script>
 </body>

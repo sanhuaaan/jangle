@@ -41,6 +41,13 @@ export const STRINGS = TUNINGS[0].midis.map((m, i) => [`${6 - i}ª`, m]);
 // Hasta dónde llega el mástil del analizador.
 export const MAX_FRET = 15;
 
+// Todos los sitios del mástil donde está una altura exacta, del traste más bajo
+// al más alto. Vacío si no llega: una voz externa puede salirse de la guitarra.
+export const positionsOf = (midi, tuning = TUNINGS[0].midis) => tuning
+  .map((open, string) => ({ string, fret: midi - open }))
+  .filter(p => p.fret >= 0 && p.fret <= MAX_FRET)
+  .sort((a, b) => a.fret - b.fret);
+
 // chords-db numera los trastes dentro de la ventana del diagrama: su 1 es
 // `baseFret`, y el 0 es la cuerda al aire aunque la forma esté arriba del
 // mástil. Esto los pasa a trastes absolutos, que es como los pide fretboardSvg.
@@ -169,7 +176,11 @@ export function shapeSvg(p) {
 // marcan a la izquierda de la cejuela, y `labels[cuerda]` escribe a la derecha
 // el papel de esa nota (1, 3, b7…), que es quien lo llame sabrá calcularlo.
 // `root` resalta la fundamental para ver de un vistazo dónde cae en el mástil.
-export function fretboardSvg(frets, { maxFret = MAX_FRET, labels = [], root = null, capo = 0, tuning = TUNINGS[0].midis } = {}) {
+//
+// `marks` son notas sueltas, para lo que no es un acorde: puede haber varias en la
+// misma cuerda. Cada una es { string, fret, cls, tag }: `cls` decide cómo se pinta
+// y `tag` es un rótulo pequeño en la esquina (en Melodía, su número de orden).
+export function fretboardSvg(frets, { maxFret = MAX_FRET, labels = [], root = null, capo = 0, marks = [], tuning = TUNINGS[0].midis } = {}) {
   const G = 26;   // ancho de la columna de ×/○ a la izquierda de la cejuela
   const FW = 30;  // ancho de traste
   const SS = 22;  // separación entre cuerdas
@@ -230,6 +241,12 @@ export function fretboardSvg(frets, { maxFret = MAX_FRET, labels = [], root = nu
       el.push(noteCircle(mid(f), y(s), note, f === capo));
     }
   });
+
+  for (const { string, fret, cls, tag } of marks) {
+    const cx = fret ? mid(fret) : G / 2;
+    el.push(`<g class="${cls}">${noteCircle(cx, y(string), noteName(tuning[string] + fret), false)}`
+      + (tag ? `<text class="tag" x="${cx + R - 1}" y="${y(string) - 5}" font-size="6.5">${tag}</text>` : "") + "</g>");
+  }
 
   // Zonas clicables al final, para que queden por encima y reciban el puntero.
   for (let s = 0; s < 6; s++) {

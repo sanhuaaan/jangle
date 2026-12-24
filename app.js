@@ -1,5 +1,5 @@
 import { parseProgression, suggest, detectKey, transposeSymbol, intervalTo, rootOf, KINDS } from "./rules.js";
-import { KEYS, noteName } from "./notes.js";
+import { KEYS, NOTES, noteName } from "./notes.js";
 import { capoSuggestions, capoArrangements, shapeSymbol, RESONANT, colorCapo } from "./capo.js";
 import { identify, degreeShort } from "./identify.js";
 import { PRESETS } from "./reharm.js";
@@ -9,9 +9,13 @@ import {
   readLibrary, writeLibrary, libraryJson, parseLibrary, mergeLibrary,
   saveSection, removeSection, removeSong, songKey,
 } from "./library.js";
-import { findShape, shapeSvg, fretboardSvg, openString, absoluteFrets, playablePositions, MAX_FRET, TUNINGS, STRINGS } from "./guitar.js";
+import { findShape, shapeSvg, fretboardSvg, openString, absoluteFrets, playablePositions, positionsOf, MAX_FRET, TUNINGS, STRINGS } from "./guitar.js";
 import { voiceLines, drones } from "./continuity.js";
 import { tuningArrangements } from "./generate.js";
+import {
+  emptyPiece, readPiece, writePiece, makeNote, parseNote, parseNotes, placedAt, timeline,
+  insertNotes, removeNote, moveNote, setPitch, setDuration, shiftNote,
+} from "./melody.js";
 
 // Crear un nodo con sus propiedades de una vez: es el gesto más repetido del
 // fichero y en su forma larga no cabe de un vistazo.
@@ -699,6 +703,7 @@ tuningSel.addEventListener("change", () => {
 });
 
 function renderIdent() {
+  renderMelodyBoard(); // comparte afinación con este mástil
   const { notes, candidates } = identify(picked, tuning.midis);
   // Si la fundamental elegida ya no suena, se vuelve solo a la lectura mejor valorada.
   const best = candidates.find(c => c.root === chosenRoot) ?? candidates[0];
@@ -812,6 +817,246 @@ document.querySelector("#clear").addEventListener("click", () => {
   chosenRoot = null;
   renderIdent();
 });
+
+// ── Pestaña "Melodía": una voz externa, nota a nota ─────────────────────────
+// Lo que se guarda y cómo se edita está en melody.js; aquí solo se pinta y se
+// traducen los gestos. Sin nota seleccionada, el mástil añade al final; con una
+// seleccionada, la cambia. Es el único modo que hay, y la frase de encima del
+// mástil dice siempre en cuál se está.
+
+const melodyLine = document.querySelector("#melody-line");
+const melodyBoard = document.querySelector("#melody-board");
+const melodyEdit = document.querySelector("#melody-edit");
+const melodyHint = document.querySelector("#melody-hint");
+const melodyStatus = document.querySelector("#melody-status");
+const melodyText = document.querySelector("#melody-text");
+const melodyPitch = document.querySelector("#melody-pitch");
+const melodyDuration = document.querySelector("#melody-duration");
+const melodyLeft = document.querySelector("#melody-left");
+const melodyRight = document.querySelector("#melody-right");
+const melodyUndo = document.querySelector("#melody-undo");
+const melodyClear = document.querySelector("#melody-clear");
+const melodyKey = document.querySelector("#melody-key");
+const melodyChords = document.querySelector("#melody-chords");
+const melodyBass = document.querySelector("#melody-bass");
+
+const DURATIONS = [[0.25, "¼"], [0.5, "½"], [0.75, "¾"], [1, "1"], [1.5, "1½"], [2, "2"], [3, "3"], [4, "4"]];
+const durationName = d => DURATIONS.find(([v]) => v === d)?.[1] ?? String(d);
+melodyDuration.append(
+  el("option", { value: "", textContent: "sin decir" }),
+  ...DURATIONS.map(([v, t]) => el("option", { value: v, textContent: `${t} ${v > 1 ? "tiempos" : "tiempo"}` })),
+);
+
+// Un centro tonal puede no tener modo: decir «gira sobre D» ya es bastante.
+const keyGroup = (label, options) => {
+  const group = el("optgroup", { label });
+  group.append(...options.map(([tonic, mode, text]) => el("option", { value: `${tonic} ${mode}`, textContent: text })));
+  return group;
+};
+melodyKey.append(
+  el("option", { value: "", textContent: "sin decir" }),
+  keyGroup("solo el centro", NOTES.map(n => [n, "", n])),
+  keyGroup("mayor", KEYS.map(k => [k, "major", `${k} mayor`])),
+  keyGroup("menor", MINORS.map(m => [rootOf(m), "minor", `${rootOf(m)} menor`])),
+);
+
+let piece = readPiece();
+let melodySel = null; // índice de la nota que se está cambiando
+let melodyPast = []; // piezas anteriores, para deshacer
+
+// Todo cambio pasa por aquí: se guarda, se puede deshacer y se repinta.
+function setPiece(next, sel = melodySel, past = [...melodyPast, piece]) {
+  if (next === piece) return;
+  melodyPast = past;
+  piece = next;
+  melodySel = sel !== null && sel < piece.melody.notes.length ? sel : null;
+  melodyStatus.textContent = "";
+  try { writePiece(piece); } catch (err) { melodyStatus.textContent = err.message; }
+  renderMelody();
+}
+function setMelody(line, sel) {
+  if (line !== piece.melody) setPiece({ ...piece, melody: line }, sel);
+}
+// Lo tecleado puede no entenderse: se dice y se deja escrito para corregirlo.
+function typed(change) {
+  try { change(); return true; } catch (err) { melodyStatus.textContent = err.message; return false; }
+}
+function selectNote(i) {
+  melodySel = i;
+  melodyStatus.textContent = "";
+  renderMelody();
+  melodyLine.querySelector('[aria-pressed="true"]')?.focus();
+}
+
+function renderMelody() {
+  const { notes } = piece.melody;
+  const top = Math.max(...notes.map(n => n.midi));
+  const span = top - Math.min(...notes.map(n => n.midi));
+  // Una línea muy abierta se comprime para no pasar de unas seis alturas.
+  melodyLine.style.setProperty("--semitone", `${Math.min(0.35, 6 / (span || 1))}rem`);
+  melodyLine.replaceChildren(...notes.map((n, i) => {
+    const li = el("li", { draggable: true });
+    li.dataset.i = i;
+    li.style.setProperty("--drop", top - n.midi);
+    const step = i ? n.midi - notes[i - 1].midi : null;
+    const btn = el("button", { type: "button", textContent: n.name, title: `${i + 1}ª nota · pulsa para cambiarla, arrastra para moverla` });
+    btn.setAttribute("aria-pressed", i === melodySel);
+    btn.append(el("small", {
+      textContent: (step === null ? "·" : step ? `${step > 0 ? "+" : "−"}${Math.abs(step)}` : "=")
+        + (n.duration === null ? "" : ` · ${durationName(n.duration)}t`),
+    }));
+    li.append(btn);
+    return li;
+  }));
+
+  const note = notes[melodySel];
+  melodyEdit.hidden = !note;
+  if (note) {
+    melodyPitch.value = note.name;
+    // Una duración que no esté en la lista (un fichero editado) se añade.
+    if (note.duration !== null && ![...melodyDuration.options].some(o => Number(o.value) === note.duration)) {
+      melodyDuration.append(el("option", { value: note.duration, textContent: `${note.duration} tiempos` }));
+    }
+    melodyDuration.value = note.duration ?? "";
+    melodyLeft.disabled = melodySel === 0;
+    melodyRight.disabled = melodySel === notes.length - 1;
+  }
+  melodyUndo.disabled = !melodyPast.length;
+  melodyClear.disabled = !notes.length;
+  melodyKey.value = piece.key ? `${piece.key.tonic} ${piece.key.mode ?? ""}` : "";
+  melodyChords.value = piece.chords?.map(c => c.symbol).join(" ") ?? "";
+  melodyBass.value = piece.bass?.notes.map(n => n.name).join(" ") ?? "";
+  renderMelodyBoard();
+}
+
+// Llena, la posición elegida. A trazos, una nota escrita sin decir dónde: se
+// enseña en su traste más bajo. De la seleccionada salen además, apagados, los
+// otros sitios donde está esa misma altura; pulsar uno la lleva allí.
+function renderMelodyBoard() {
+  const { notes } = piece.melody;
+  const { midis } = tuning;
+  const marks = new Map();
+  notes.forEach((n, i) => {
+    const placed = placedAt(n, midis);
+    const at = placed ?? positionsOf(n.midi, midis)[0];
+    if (!at) return;
+    const id = `${at.string},${at.fret}`;
+    const m = marks.get(id) ?? { ...at, orders: [], loose: true, selected: false };
+    m.orders.push(i + 1);
+    if (placed) m.loose = false;
+    if (i === melodySel) m.selected = true;
+    marks.set(id, m);
+  });
+  const sel = notes[melodySel];
+  const ghosts = !sel ? [] : positionsOf(sel.midi, midis)
+    .filter(at => !marks.has(`${at.string},${at.fret}`))
+    .map(at => ({ ...at, cls: "ghost" }));
+  melodyBoard.innerHTML = fretboardSvg([], {
+    tuning: midis,
+    marks: [...ghosts, ...[...marks.values()].map(m => ({
+      ...m,
+      cls: `${m.loose ? "loose" : "placed"}${m.selected ? " selected" : ""}`,
+      tag: m.orders.length > 2 ? `${m.orders[0]}·${m.orders[1]}…` : m.orders.join("·"),
+    }))],
+  });
+
+  const where = `Mástil en ${tuning.name}`;
+  if (!sel) {
+    const outside = notes.filter(n => !positionsOf(n.midi, midis).length).length;
+    melodyHint.textContent = `${where}: cada traste que pulses se añade al final. Pulsa una nota de la secuencia para cambiarla.`
+      + (outside ? ` ${plural(outside, "nota no cabe", "notas no caben")} en este mástil y solo se ${outside === 1 ? "ve" : "ven"} en la secuencia.` : "");
+    return;
+  }
+  const at = placedAt(sel, midis);
+  const { start } = timeline(piece.melody)[melodySel];
+  const place = at ? `en la ${STRINGS[at.string][0]}, ${at.fret ? `traste ${at.fret}` : "al aire"}`
+    : positionsOf(sel.midi, midis).length ? "sin sitio elegido en el mástil" : "fuera de este mástil";
+  melodyHint.textContent = `Cambiando la ${melodySel + 1}ª nota: ${sel.name}, ${place}`
+    + `${start === null || sel.duration === null ? "" : `, desde el tiempo ${(start + 1).toLocaleString("es")}`}. `
+    + `Pulsa otro traste para llevarla allí. ${where}.`;
+}
+
+melodyBoard.addEventListener("click", e => {
+  const cell = e.target.closest("[data-string]");
+  if (!cell) return;
+  const position = { string: Number(cell.dataset.string), fret: Number(cell.dataset.fret) };
+  const midi = tuning.midis[position.string] + position.fret;
+  const old = piece.melody.notes[melodySel];
+  if (!old) return setMelody(insertNotes(piece.melody, [makeNote(midi, { position })]));
+  // La misma altura en otro sitio conserva cómo estaba escrita.
+  const name = old.midi === midi ? old.name : undefined;
+  setMelody(setPitch(piece.melody, melodySel, makeNote(midi, { name, position })));
+});
+
+document.querySelector("#melody-form").addEventListener("submit", e => {
+  e.preventDefault();
+  if (!melodyText.value.trim()) return;
+  if (typed(() => setMelody(insertNotes(piece.melody, parseNotes(melodyText.value)), null))) melodyText.value = "";
+});
+
+melodyLine.addEventListener("click", e => {
+  const li = e.target.closest("li");
+  if (li) selectNote(Number(li.dataset.i) === melodySel ? null : Number(li.dataset.i));
+});
+let dragged = null;
+const dropTarget = e => (dragged === null ? null : e.target.closest("#melody-line li"));
+melodyLine.addEventListener("dragstart", e => {
+  dragged = Number(e.target.closest("li").dataset.i);
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", piece.melody.notes[dragged].name); // Firefox lo exige
+});
+melodyLine.addEventListener("dragover", e => {
+  const li = dropTarget(e);
+  if (!li) return;
+  e.preventDefault();
+  for (const x of melodyLine.children) x.classList.toggle("over", x === li);
+});
+melodyLine.addEventListener("drop", e => {
+  const li = dropTarget(e);
+  if (!li) return;
+  e.preventDefault();
+  setMelody(moveNote(piece.melody, dragged, Number(li.dataset.i)), null);
+});
+melodyLine.addEventListener("dragend", () => {
+  dragged = null;
+  for (const x of melodyLine.children) x.classList.remove("over");
+});
+
+melodyEdit.addEventListener("click", e => {
+  const shift = e.target.closest("[data-shift]");
+  if (shift) setMelody(shiftNote(piece.melody, melodySel, Number(shift.dataset.shift), tuning.midis));
+});
+melodyPitch.addEventListener("change", () =>
+  typed(() => setMelody(setPitch(piece.melody, melodySel, parseNote(melodyPitch.value)))));
+melodyDuration.addEventListener("change", () =>
+  setMelody(setDuration(piece.melody, melodySel, melodyDuration.value ? Number(melodyDuration.value) : null)));
+melodyLeft.addEventListener("click", () => setMelody(moveNote(piece.melody, melodySel, melodySel - 1), melodySel - 1));
+melodyRight.addEventListener("click", () => setMelody(moveNote(piece.melody, melodySel, melodySel + 1), melodySel + 1));
+document.querySelector("#melody-repeat").addEventListener("click", () =>
+  setMelody(insertNotes(piece.melody, [piece.melody.notes[melodySel]], melodySel + 1), melodySel + 1));
+document.querySelector("#melody-remove").addEventListener("click", () => setMelody(removeNote(piece.melody, melodySel), null));
+document.querySelector("#melody-done").addEventListener("click", () => selectNote(null));
+melodyUndo.addEventListener("click", () => setPiece(melodyPast.at(-1), null, melodyPast.slice(0, -1)));
+// Vaciar quita las notas, no el contexto; y se puede deshacer.
+melodyClear.addEventListener("click", () => setMelody(emptyPiece().melody, null));
+
+melodyKey.addEventListener("change", () => {
+  const [tonic, mode] = melodyKey.value.split(" ");
+  setPiece({ ...piece, key: tonic ? { tonic, mode: mode || null } : null });
+});
+const setChords = text => typed(() => {
+  const chords = parseProgression(text).map(c => ({ symbol: c.symbol, duration: null }));
+  setPiece({ ...piece, chords: chords.length ? chords : null });
+});
+melodyChords.addEventListener("change", () => setChords(melodyChords.value));
+document.querySelector("#melody-chords-use").addEventListener("click", () => {
+  if (input.value.trim()) setChords(input.value);
+  else melodyStatus.textContent = "No hay ninguna progresión escrita arriba.";
+});
+melodyBass.addEventListener("change", () => typed(() => {
+  const notes = parseNotes(melodyBass.value);
+  setPiece({ ...piece, bass: notes.length ? { notes } : null });
+}));
 
 // ── Pestaña "Canción": título e intérprete → progresiones por partes ────────
 
@@ -1098,6 +1343,7 @@ document.querySelector("#library-file").addEventListener("change", async e => {
 });
 
 renderIdent();
+renderMelody();
 renderLibrary();
 
 // Al cargar o navegar por el historial, la progresión de la URL manda.

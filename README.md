@@ -262,6 +262,30 @@ pestaña usa digitaciones generadas y aquella las formas curadas de la base de d
 preguntas distintas: qué es posible si preparas el instrumento, contra cómo se toca con las formas
 que ya conoces.
 
+## Melodía: partir de una voz
+
+El resto de Jangle parte de los acordes; esta pestaña, del otro extremo: **una melodía nota a nota**,
+la que canta alguien, la de un saxo o la que tocas tú. De momento se escribe, se retoca y se ve; armonizarla
+vendrá después.
+
+Las notas entran por dos sitios: pulsando en el mástil de la pestaña, que las añade al final, o escribiéndolas
+con su octava (`D4 F#4 A4 C5`). La octava es la que suena: la 6ª al aire es `E2` y la 1ª, `E4`. La
+secuencia se dibuja como un contorno, cada nota a su altura y con los semitonos desde la anterior.
+
+Pulsar una nota la selecciona, y entonces el mástil **la cambia** en vez de añadir. Enseña además los otros
+sitios donde está esa misma altura, para llevarla allí. Con la nota seleccionada se puede también reescribir,
+subir o bajar, mover, repetir (que es como se inserta en medio), quitar y decir cuánto dura. Arrastrar
+reordena, y **Deshacer** vuelve atrás. Todo se guarda en este navegador; no va en la URL.
+
+El mástil sigue la afinación del identificador. Lo que manda es la altura: una nota escrita sin decir
+dónde sale a trazos en su traste más bajo, una colocada en otra afinación pierde el sitio hasta que vuelvas a
+ella, y una que no cabe en la guitarra se queda solo en la secuencia.
+
+El modelo está en `melody.js`. Una pieza guarda lo que viene dado de fuera, `{ melody, bass, key, chords }`:
+melodía y bajo son **dos voces externas** del mismo tipo, y tonalidad y acordes son contexto opcional. Las voces
+de guitarra que se construyan entre las dos no van dentro: serán el resultado de leer una pieza, y habrá
+muchos posibles. Nada supone que la melodía esté en los acordes.
+
 ## Mapa de voces: qué se queda y qué se mueve
 
 Debajo de cada arreglo de Cejilla y Afinaciones —y arriba, para la progresión tal

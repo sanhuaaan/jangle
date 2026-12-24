@@ -7,7 +7,7 @@ import { parseProgression, suggest, detectKey, transposeSymbol, intervalTo, root
 import { reharmonizations, pairVoices, PRESETS } from "./reharm.js";
 import { capoSuggestions, capoArrangements, shapeSymbol, colorCapo } from "./capo.js";
 import { parseSearch, parseTab, suggestionSlug, decodeEntities } from "./song.js";
-import { findShape, shapeSvg, fretboardSvg, openString, absoluteFrets, playablePositions, STRINGS, TUNINGS, MAX_FRET } from "./guitar.js";
+import { findShape, shapeSvg, fretboardSvg, openString, absoluteFrets, playablePositions, positionsOf, STRINGS, TUNINGS, MAX_FRET } from "./guitar.js";
 import { NOTES, KEYS } from "./notes.js";
 import { identify, soundingNotes, degreeName, spell } from "./identify.js";
 import { generateShapes, tuningArrangements } from "./generate.js";
@@ -15,6 +15,10 @@ import {
   KEY, emptyLibrary, readLibrary, writeLibrary, libraryJson, parseLibrary,
   mergeLibrary, saveSection, removeSection, removeSong, songKey,
 } from "./library.js";
+import {
+  KEY as MELODY_KEY, emptyPiece, emptyLine, makeNote, parseNote, parseNotes, placedAt, pitchName, insertNotes, removeNote,
+  moveNote, setPitch, setDuration, shiftNote, timeline, parsePiece, readPiece, writePiece,
+} from "./melody.js";
 import {
   signature, fingerprint, windows, shardFor, search, song, whereSounds, withoutEdition, score,
 } from "./archived/catalog.js";
@@ -1413,4 +1417,102 @@ test("una nota que dura toda la progresión es un pedal, y las rachas se cortan 
   const whole = map.runs.filter(r => r.length === 3).map(r => r.note);
   assert.deepEqual(whole, ["E", "B"]);
   assert.ok(map.lines.slice(0, 2).every(l => l.cells.slice(1).every(c => c && c.still)), "ni se tocan");
+});
+
+// ── Melodía ─────────────────────────────────────────────────────────────────
+
+const STANDARD = TUNINGS[0].midis;
+const lineOf = text => ({ notes: parseNotes(text) });
+const namesOf = line => line.notes.map(n => n.name).join(" ");
+
+test("melodía: una nota escrita conserva su altura real y su grafía", () => {
+  assert.deepEqual(parseNotes("D4, F#4 A4 | C5").map(n => n.midi), [62, 66, 69, 72]);
+  assert.equal(parseNote("db4").name, "Db4");
+  assert.equal(parseNote("db4").midi, parseNote("C#4").midi);
+  assert.equal(parseNote("bb3").midi, 58, "la primera b es la nota");
+  assert.equal(parseNote("E♭5").name, "Eb5");
+  assert.equal(parseNote("Cb4").midi, 59, "la octava es la de la letra");
+  assert.deepEqual(STANDARD.map(pitchName), ["E2", "A2", "D3", "G3", "B3", "E4"]);
+  assert.throws(() => parseNote("D"), /octava/);
+  assert.throws(() => parseNote("H4"), /No entiendo/);
+  assert.throws(() => parseNotes("D4 Am"), /No entiendo/);
+});
+
+test("melodía: positionsOf da todos los sitios de la misma altura, y ninguno si no llega", () => {
+  const all = positionsOf(64);
+  assert.deepEqual(all[0], { string: 5, fret: 0 });
+  assert.equal(all.length, 4, "E4 en 1ª, 2ª, 3ª y 4ª; en la 5ª sería el 19");
+  for (const p of all) assert.equal(STANDARD[p.string] + p.fret, 64);
+  assert.deepEqual(positionsOf(100), []);
+});
+
+test("melodía: añadir, insertar, quitar y mover no tocan la línea de partida", () => {
+  const line = lineOf("D4 F#4 A4");
+  assert.equal(namesOf(insertNotes(line, parseNotes("C5"))), "D4 F#4 A4 C5");
+  assert.equal(namesOf(insertNotes(line, parseNotes("E4"), 1)), "D4 E4 F#4 A4");
+  assert.equal(namesOf(removeNote(line, 1)), "D4 A4");
+  assert.equal(namesOf(moveNote(line, 0, 2)), "F#4 A4 D4");
+  assert.equal(namesOf(moveNote(line, 2, 0)), "A4 D4 F#4");
+  assert.equal(moveNote(line, 0, -1), line);
+  assert.equal(namesOf(line), "D4 F#4 A4");
+});
+
+test("melodía: cambiar la altura conserva la duración y suelta la posición vieja", () => {
+  const position = { string: 4, fret: 2 };
+  const line = setDuration({ notes: [makeNote(61, { position })] }, 0, 2);
+  const moved = setPitch(line, 0, parseNote("E4")).notes[0];
+  assert.deepEqual([moved.midi, moved.duration, moved.position], [64, 2, null]);
+  const respelled = setPitch(line, 0, parseNote("Db4")).notes[0];
+  assert.deepEqual([respelled.name, respelled.position], ["Db4", position]);
+});
+
+test("melodía: subir un semitono sigue en la misma cuerda mientras quepa", () => {
+  const line = { notes: [makeNote(64, { position: { string: 5, fret: 0 } })] };
+  assert.deepEqual(shiftNote(line, 0, 1, STANDARD).notes[0].position, { string: 5, fret: 1 });
+  const below = shiftNote(line, 0, -1, STANDARD).notes[0];
+  assert.deepEqual([below.name, below.position], ["Eb4", null]);
+  assert.equal(shiftNote({ notes: [makeNote(127)] }, 0, 1, STANDARD).notes[0].midi, 127);
+});
+
+test("melodía: la posición solo vale en la afinación donde da esa altura", () => {
+  const note = makeNote(64, { position: { string: 5, fret: 0 } });
+  assert.ok(placedAt(note, STANDARD));
+  assert.equal(placedAt(note, TUNINGS.find(t => t.id === "openg").midis), null);
+});
+
+test("melodía: el inicio de cada nota se deduce, y se deja de saber sin duración", () => {
+  let line = lineOf("D4 E4 F4 G4");
+  assert.deepEqual(timeline(line).map(n => n.start), [0, null, null, null]);
+  line = setDuration(setDuration(line, 0, 1.5), 1, 0.5);
+  assert.deepEqual(timeline(line).map(n => n.start), [0, 1.5, 2, null]);
+});
+
+test("melodía: la pieza sobrevive a guardarla, con sus voces separadas", () => {
+  const box = new Map();
+  const storage = { getItem: k => box.get(k) ?? null, setItem: (k, v) => box.set(k, v) };
+  assert.deepEqual(readPiece(storage), emptyPiece());
+  const piece = {
+    ...emptyPiece(),
+    melody: { notes: [makeNote(100, { duration: 1 }), makeNote(64, { position: { string: 5, fret: 0 } })] },
+    bass: lineOf("D2 A1"),
+    key: { tonic: "D", mode: null },
+    chords: [{ symbol: "Dm7", duration: null }],
+  };
+  writePiece(piece, storage);
+  assert.deepEqual(readPiece(storage), piece);
+  box.set(MELODY_KEY, "{roto");
+  assert.deepEqual(readPiece(storage), emptyPiece());
+  assert.throws(() => writePiece(piece, { setItem() { throw new Error(); } }), /no ha dejado guardar/);
+});
+
+test("melodía: leer deja fuera lo que no se entiende y repara el nombre", () => {
+  const raw = { version: 1, melody: { notes: [{ midi: 62, name: "X9", position: { string: 9, fret: 0 }, duration: -1 }, { midi: "a" }] }, chords: [{ symbol: "nada" }] };
+  assert.deepEqual(parsePiece(JSON.stringify(raw)), { ...emptyPiece(), melody: { notes: [makeNote(62)] } });
+  assert.deepEqual(emptyLine(), { notes: [] });
+});
+
+test("melodía: el mástil admite varias marcas en la misma cuerda", () => {
+  const svg = fretboardSvg([], { marks: [{ string: 5, fret: 0, cls: "placed", tag: "1" }, { string: 5, fret: 3, cls: "ghost" }] });
+  assert.equal(svg.match(/class="note"/g).length, 2);
+  assert.equal(svg.match(/class="tag"/g).length, 1);
 });
