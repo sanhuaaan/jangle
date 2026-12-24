@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { Chord, Note } from "tonal";
 import { parseProgression, suggest, detectKey, transposeSymbol, intervalTo, rootOf, RULES, KINDS } from "./rules.js";
 import { reharmonizations, pairVoices, PRESETS } from "./reharm.js";
-import { capoSuggestions, capoArrangements, shapeSymbol, colorCapo } from "./capo.js";
+import { capoSuggestions, capoArrangements, melodicArrangements, shapeSymbol, colorCapo } from "./capo.js";
 import { parseSearch, parseTab, suggestionSlug, decodeEntities } from "./song.js";
 import { findShape, shapeSvg, fretboardSvg, openString, absoluteFrets, playablePositions, positionsOf, STRINGS, TUNINGS, MAX_FRET } from "./guitar.js";
 import { NOTES, KEYS } from "./notes.js";
@@ -2471,4 +2471,73 @@ test("sonido: un tramo, repetirlo y callar líneas", async () => {
   assert.deepEqual([player.muted(0), player.muted("inner"), player.muted(1)], [true, true, false]);
   player.unmute();
   assert.equal(player.muted(0), false);
+});
+
+// ── Cejilla: Línea melódica ─────────────────────────────────────────────────
+
+const LINE_SONGS = ["D G A D", "C Am F G", "Am F C G", "Dm7 G7 Cmaj7 A7", "C G Am F C G F C", "Bb Eb F Gm"];
+
+test("línea melódica: digitaciones de verdad, y la línea es la voz que dice ser", () => {
+  const open = TUNINGS[0].midis;
+  for (const text of LINE_SONGS) {
+    const prog = parseProgression(text);
+    for (const voice of ["top", "inner"]) {
+      const cards = melodicArrangements(guitarDb, prog, 7, voice);
+      assert.ok(cards.length >= 5, `${text}, ${voice}: solo ${cards.length} cejillas`);
+      for (const { capo, lines } of cards) for (const a of lines) {
+        assert.equal(a.steps.length, prog.length);
+        a.steps.forEach((s, i) => {
+          const where = `${text}, ${voice}, cejilla ${capo}, ${s.shape}`;
+          assert.equal(Chord.get(s.sounding).tonic, prog[i].tonic, where);
+          assert.ok(findShape(guitarDb, s.shape).positions.includes(s.position), `${where}: no está en la base de datos`);
+          assert.ok(s.frets.every(f => capo + f <= MAX_FRET), `${where}: se sale del mástil`);
+          const tones = Chord.get(s.sounding).notes.map(Note.chroma);
+          assert.ok(tones.includes(a.notes[i] % 12), `${where}: ${s.note} no es de ${s.sounding}`);
+          // La cuerda señalada suena, y da justo la nota de la línea.
+          assert.ok(s.frets[s.string] >= 0, `${where}: cuerda muda`);
+          assert.equal(open[s.string] + capo + s.frets[s.string], a.notes[i], where);
+          const sounding = s.frets.flatMap((f, k) => (f < 0 ? [] : [open[k] + capo + f])).sort((x, y) => y - x);
+          assert.equal(sounding[a.seat], a.notes[i], `${where}: no es la voz ${a.seat + 1}`);
+          if (voice === "top") assert.equal(a.seat, 0);
+          else assert.ok(a.notes[i] < sounding[0] && a.notes[i] > sounding.at(-1), `${where}: no va por dentro`);
+        });
+      }
+    }
+  }
+});
+
+test("línea melódica: frases, no escalas ni notas clavadas, y distintas entre sí", () => {
+  for (const text of LINE_SONGS) {
+    for (const voice of ["top", "inner"]) {
+      const cards = melodicArrangements(guitarDb, parseProgression(text), 7, voice);
+      const best = cards[0].lines[0];
+      assert.ok(best.turns >= 1, `${text}, ${voice}: ${best.line.join(" ")} no cambia de dirección`);
+      assert.ok(best.paces + best.leaps > best.held, `${text}, ${voice}: casi no se mueve`);
+      assert.ok(best.widest <= 9, `${text}, ${voice}: salto de ${best.widest}`);
+      // Las tres tarjetas que se ven de entrada no son la misma frase.
+      const shown = cards.slice(0, 3).map(c => c.lines[0].line.join(" "));
+      assert.equal(new Set(shown).size, 3, `${text}, ${voice}: ${shown.join(" / ")}`);
+      // Y dentro de una cejilla tampoco se repiten.
+      for (const c of cards) assert.equal(new Set(c.lines.map(l => l.notes.join())).size, c.lines.length);
+    }
+  }
+  // Por dentro se busca que la de arriba no acompañe: pasa en la mayoría.
+  const inner = LINE_SONGS.map(t => melodicArrangements(guitarDb, parseProgression(t), 7, "inner")[0].lines[0]);
+  const sum = k => inner.reduce((n, a) => n + a[k], 0);
+  assert.ok(sum("apart") > (sum("paces") + sum("leaps")) / 2);
+});
+
+test("línea melódica: es otra respuesta que las de línea y la de movimiento mínimo", () => {
+  const prog = parseProgression("D G A D");
+  const frets = a => a.steps.map(s => s.frets.join()).join(" ");
+  const line = melodicArrangements(guitarDb, prog)[0];
+  for (const id of ["descending", "ascending", "pedal", "minimal"]) {
+    const same = capoArrangements(guitarDb, prog, 7, PRESETS.find(p => p.id === id)).find(a => a.capo === line.capo);
+    assert.notEqual(frets(same), frets(line.lines[0]), id);
+  }
+  assert.ok(!PRESETS.some(p => p.id === "melodic"), "los seis de siempre no cambian");
+});
+
+test("línea melódica: un solo acorde no rompe nada", () => {
+  for (const voice of ["top", "inner"]) assert.ok(melodicArrangements(guitarDb, parseProgression("C"), 7, voice)[0].lines[0].line.length === 1);
 });

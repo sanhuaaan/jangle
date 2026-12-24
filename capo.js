@@ -3,6 +3,7 @@ import { qualityOf, transposeSymbol, intervalTo, optionsFor, isAdornment } from 
 import { RESONANT, bestChain, nodeCostFor, layerNode, chainTotals, lineStats } from "./reharm.js";
 import { dbSpelling, playablePositions, MAX_FRET, STRINGS } from "./guitar.js";
 import { noteName } from "./notes.js";
+import { melodicChains, describeLine, alike } from "./line.js";
 
 // Forma que se toca (relativa a la cejilla) para que suene `symbol` con cejilla
 // en `capo`: el mismo acorde transpuesto hacia abajo tantos semitonos como trastes.
@@ -104,9 +105,9 @@ export function colorCapo(midis) {
 // Sustituciones a un clic.
 export { RESONANT };
 
-// Para cada cejilla, el mejor arreglo que se puede tocar detrás de ella. Null si
-// la BD no da digitaciones para alguno de los acordes.
-function arrangement(db, progression, capo, preset) {
+// Lo que se puede tocar detrás de una cejilla: por cada acorde, sus adornos en
+// todas sus digitaciones. Null si la BD no da ninguna para alguno.
+function layersFor(db, progression, capo) {
   const layers = optionsFor(progression).map(options => options
     .filter(isAdornment)
     .flatMap(o => playablePositions(db, shapeSymbol(o.chords[0], capo))
@@ -114,21 +115,28 @@ function arrangement(db, progression, capo, preset) {
       // que comprobar es dónde caen de verdad en el mástil.
       .filter(v => v.frets.every(f => capo + f <= MAX_FRET))
       .map(v => layerNode(v, o))));
-  if (layers.some(l => !l.length)) return null;
+  return layers.some(l => !l.length) ? null : layers;
+}
 
+const stepsOf = (chain, progression, capo) => chain.map((n, i) => ({
+  sounding: n.sounding,
+  shape: n.symbol,
+  position: n.position,
+  frets: n.frets,
+  open: n.open,
+  // La voz de arriba en lo que suena: la forma se toca desde la cejilla.
+  top: n.top + capo,
+  topNote: noteName(n.top + capo),
+  rule: n.rule,
+  changed: n.sounding !== progression[i].symbol,
+}));
+
+// Para cada cejilla, el mejor arreglo que se puede tocar detrás de ella.
+function arrangement(db, progression, capo, preset) {
+  const layers = layersFor(db, progression, capo);
+  if (!layers) return null;
   const chain = bestChain(layers, preset, nodeCostFor(preset));
-  const steps = chain.map((n, i) => ({
-    sounding: n.sounding,
-    shape: n.symbol,
-    position: n.position,
-    frets: n.frets,
-    open: n.open,
-    // La voz de arriba en lo que suena: la forma se toca desde la cejilla.
-    top: n.top + capo,
-    topNote: noteName(n.top + capo),
-    rule: n.rule,
-    changed: n.sounding !== progression[i].symbol,
-  }));
+  const steps = stepsOf(chain, progression, capo);
   return {
     capo,
     preset,
@@ -152,4 +160,67 @@ export function capoArrangements(db, progression, maxFret = 7, preset = RESONANT
   return preset === RESONANT
     ? out.sort((x, y) => y.open - x.open || y.still - x.still || x.capo - y.capo)
     : out.sort((x, y) => x.cost - y.cost || x.capo - y.capo);
+}
+
+// ── Línea melódica: una voz que se pueda cantar ─────────────────────────────
+//
+// Las mismas digitaciones detrás de cada cejilla, recorridas buscando una frase
+// en una voz (line.js). Cada cejilla trae varias líneas (`lines`), y al ordenarlas
+// se prefiere que las primeras tarjetas no enseñen todas la misma: una idea
+// distinta pasa por delante de la misma frase en otro traste, aunque cueste algo
+// más. Se compara en lo que suena, no en la forma.
+const SAME_IDEA = 6; // lo que retrasa a una cejilla no tener más que una línea ya vista
+
+// La BD trae digitaciones con notas que no son del acorde (Gadd9 como xx3214, que
+// da un Ab): 30 de 769 medidas el 2026-12-24. En un arreglo pasan; en una melodía
+// cantan, así que aquí se dejan fuera si queda otra manera de tocar el acorde.
+function ownNotes(layer) {
+  const own = layer.filter(n => {
+    const tones = new Set(Chord.get(n.symbol).notes.map(Note.chroma));
+    return [...n.pcs].every(pc => tones.has(pc));
+  });
+  return own.length ? own : layer;
+}
+
+export function melodicArrangements(db, progression, maxFret = 7, voice = "top") {
+  const pending = [];
+  for (let capo = 0; capo <= maxFret; capo++) {
+    const layers = layersFor(db, progression, capo);
+    if (!layers) continue;
+    layers.forEach(l => l.forEach(n => { n.root = (Note.chroma(Chord.get(n.sounding).tonic) - capo + 12) % 12; }));
+    const lines = melodicChains(layers.map(ownNotes), STRINGS.map(([, midi]) => midi), voice)
+      .map(found => melodicCard(found, progression, capo, voice));
+    if (lines.length) pending.push({ capo, lines });
+  }
+  const out = [];
+  while (pending.length) {
+    let best = null;
+    for (const p of pending) {
+      p.lines.forEach((a, k) => {
+        const seen = out.some(o => alike(o.lines[0].notes, a.notes));
+        const price = a.cost + (seen ? SAME_IDEA : 0);
+        if (!best || price < best.price) best = { p, k, price };
+      });
+    }
+    const { p, k } = best;
+    pending.splice(pending.indexOf(p), 1);
+    out.push({ ...p, lines: [p.lines[k], ...p.lines.toSpliced(k, 1)] });
+  }
+  return out;
+}
+
+function melodicCard({ chain, seat, line, strings, cost }, progression, capo, voice) {
+  const notes = line.map(n => n + capo);
+  const steps = stepsOf(chain, progression, capo).map((s, i) => ({
+    ...s,
+    string: strings[i], // la cuerda que lleva la línea en este acorde
+    note: noteName(notes[i]),
+    move: i ? notes[i] - notes[i - 1] : null,
+  }));
+  return {
+    ...chainTotals(chain),
+    capo, voice, seat, cost, notes, steps,
+    line: steps.map(s => s.note),
+    ...describeLine(line, chain.map(n => n.sounds[voice === "inner" ? 0 : 1].midi)),
+  };
 }

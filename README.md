@@ -155,6 +155,12 @@ nota y debajo del arreglo la línea entera), **movimiento mínimo** (cada voz a 
 cumple cada una esa intención, y la elegida se recuerda en el navegador. Así Sustituciones dice
 **qué acordes** y Cejilla **cómo tocarlos**: dónde, y buscando qué.
 
+El séptimo criterio, **línea melódica**, busca otra cosa: que una voz forme una pequeña frase. Se elige si va en la **voz superior** o en una **interior** (siempre la misma contando desde
+arriba, la 2ª o la 3ª), y la nota que la lleva sale marcada en cada diagrama y en el mapa de voces, con cuánto se mueve. Para `D G A D` propone, por ejemplo, `F# G E F#` o `D B C# D`. El
+botón **«otra línea»** enseña otras frases con la misma cejilla, y las primeras tarjetas procuran no repetir la misma. Está en `line.js`: usa las mismas digitaciones y el mismo coste de mano que
+los demás, pero cada camino recuerda su línea, porque una frase se juzga por lo que lleva dicho. Valora mezclar pasos y saltos, recoger los saltos grandes, cambiar de dirección, no calcar el mismo
+paso, moverse cuando la otra voz se queda o va al revés, y acabar en reposo. Son preferencias con un precio, no prohibiciones.
+
 Con la resonancia, para `C Am F G` la mejor sale con cejilla en el traste 5, donde
 la progresión se toca con formas de G6, Em7, Cadd9 y Dsus2 — **14 cuerdas al aire y 11 notas que no
 se mueven** entre acordes, frente a las 10 y 7 de tocarla sin cejilla. Al pulsar cualquier acorde del

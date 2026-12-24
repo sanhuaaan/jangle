@@ -1,6 +1,7 @@
 import { parseProgression, suggest, detectKey, transposeSymbol, intervalTo, rootOf, KINDS } from "./rules.js";
 import { KEYS, NOTES, noteName } from "./notes.js";
-import { capoSuggestions, capoArrangements, shapeSymbol, RESONANT, colorCapo } from "./capo.js";
+import { MELODIC, VOICES } from "./line.js";
+import { capoSuggestions, capoArrangements, melodicArrangements, shapeSymbol, RESONANT, colorCapo } from "./capo.js";
 import { identify, degreeShort, degreeName } from "./identify.js";
 import { PRESETS } from "./reharm.js";
 import { propose, MINORS, readChord } from "./progressions.js";
@@ -253,7 +254,10 @@ keySelect.addEventListener("change", () => transposeTo(keySelect.value));
 // Una sola ordenación, la del arreglo, que es la que sabe si algo es tocable.
 // La tarjeta de una cejilla: su arreglo (si la BD dio digitaciones) y el
 // catálogo de colores que esa cejilla pone a tiro.
-function capoCard(a) {
+// Con «Línea melódica» la cejilla trae varias líneas (`lines`) y un botón pasa
+// de una a otra en la misma tarjeta; `turn` es cuál se está viendo.
+function capoCard(card, turn = 0) {
+  const a = card.lines?.[turn] ?? card;
   const li = document.createElement("li");
   li.append(el("strong", { textContent: a.capo ? `Cejilla en traste ${a.capo}` : "Sin cejilla" }));
   if (a.steps) {
@@ -266,10 +270,23 @@ function capoCard(a) {
     if (a.steps.some(s => s.changed)) {
       li.append(" ", useButton("usar estos acordes", `Poner ${symbols.join(" ")} en la progresión`, () => useProgression(symbols)));
     }
-    li.append(chartOf(a.steps, { capo: a.capo, under: LINES.has(a.preset.id) ? s => s.topNote : openText }), continuityDetails(a.steps, symbols, TUNINGS[0].midis, a.capo));
+    if (card.lines?.length > 1) {
+      const other = el("button", { type: "button", className: "apply", textContent: `otra línea (${turn + 1} de ${card.lines.length})`, title: "Otra frase distinta con esta misma cejilla" });
+      other.addEventListener("click", () => {
+        const fresh = capoCard(card, (turn + 1) % card.lines.length);
+        li.replaceWith(fresh);
+        fresh.querySelector(".other-line").focus();
+      });
+      other.classList.add("other-line");
+      li.append(" ", other);
+    }
+    const under = card.lines ? s => (s.move === null ? s.note : `${s.note} ${signed(s.move)}`)
+      : LINES.has(a.preset.id) ? s => s.topNote : openText;
+    li.append(chartOf(a.steps, { capo: a.capo, under }), continuityDetails(a.steps, symbols, TUNINGS[0].midis, a.capo));
+    if (card.lines) li.append(...melodicText(a));
     // Con una intención de línea, la línea es la respuesta: se dice debajo,
     // contada en movimientos.
-    if (LINES.has(a.preset.id)) {
+    if (LINES.has(a.preset?.id)) {
       li.append(
         el("p", { className: "line", textContent: `Voz de arriba: ${a.line.join(" → ")}` }),
         el("p", {
@@ -309,6 +326,29 @@ function capoCard(a) {
   return li;
 }
 
+const signed = d => (d > 0 ? `+${d}` : d < 0 ? `−${-d}` : "=");
+
+// La frase encontrada, dicha: qué voz es, sus notas con hacia dónde van y qué
+// hace. Se describe, no se puntúa.
+function melodicText(a) {
+  const which = a.voice === "top" ? "Voz superior" : `Voz interior, la ${a.seat + 1}ª desde arriba`;
+  const notes = a.steps.map(s => (s.move === null ? "" : s.move > 0 ? " ↗ " : s.move < 0 ? " ↘ " : " → ") + s.note).join("");
+  const out = [el("p", { className: "line", textContent: `${which}: ${notes}` })];
+  if (a.steps.length < 2) return out;
+  const parts = [
+    a.paces && plural(a.paces, "paso", "pasos"),
+    a.leaps && `${plural(a.leaps, "salto", "saltos")}${a.leaps > 1 ? " (el mayor, de " : " (de "}${a.widest} semitonos)`,
+    a.held && plural(a.held, "nota que se repite", "notas que se repiten"),
+    a.turns && plural(a.turns, "cambio de dirección", "cambios de dirección"),
+  ].filter(Boolean);
+  const moving = a.paces + a.leaps;
+  const rest = a.voice === "top" ? "La voz de debajo" : "La voz de arriba";
+  const apart = moving ? ` ${rest} se queda quieta o va al revés en ${a.apart} de ${plural(moving, "movimiento", "movimientos")}.` : "";
+  const text = parts.join(", ");
+  out.push(el("p", { className: "why", textContent: `${text[0].toUpperCase()}${text.slice(1)}.${apart}` }));
+  return out;
+}
+
 let capoColors = new Map();
 let capoExtra = []; // cejillas que el ranking dejó fuera, en su orden
 const remainingCapoLabel = () =>
@@ -320,29 +360,44 @@ const remainingCapoLabel = () =>
 const LINES = new Set(["descending", "ascending", "pedal"]);
 const INTENT_KEY = "jangle.capoIntent";
 let capoPreset = (() => {
-  try { return PRESETS.find(p => p.id === localStorage.getItem(INTENT_KEY)) ?? RESONANT; }
+  try { return [...PRESETS, MELODIC].find(p => p.id === localStorage.getItem(INTENT_KEY)) ?? RESONANT; }
   catch { return RESONANT; }
+})();
+// Y con «Línea melódica», en qué voz.
+const VOICE_KEY = "jangle.capoVoice";
+let capoVoice = (() => {
+  try { return VOICES.find(v => v.id === localStorage.getItem(VOICE_KEY)) ?? VOICES[0]; }
+  catch { return VOICES[0]; }
 })();
 let capoProgression = [];
 
-function intentRow() {
-  const li = el("li", { className: "intent" });
+// Una fila de botones de elegir uno; elegir otro lo recuerda y vuelve a buscar.
+function choiceRow(label, options, current, key, choose) {
   const choices = el("div", { className: "choices", role: "group" });
-  choices.setAttribute("aria-label", "Qué buscar en el arreglo");
-  // La resonancia primero: es lo que se viene a buscar a esta pestaña.
-  for (const preset of [RESONANT, ...PRESETS.filter(p => p !== RESONANT)]) {
-    const b = el("button", { type: "button", textContent: preset.name, title: preset.why });
-    b.setAttribute("aria-pressed", String(preset === capoPreset));
+  choices.setAttribute("aria-label", label);
+  for (const option of options) {
+    const b = el("button", { type: "button", textContent: option.name, title: option.why });
+    b.setAttribute("aria-pressed", String(option === current));
     b.addEventListener("click", () => {
-      if (preset === capoPreset) return;
-      capoPreset = preset;
-      try { localStorage.setItem(INTENT_KEY, preset.id); } catch {}
+      if (option === current) return;
+      choose(option);
+      try { localStorage.setItem(key, option.id); } catch {}
       capoList.replaceChildren();
       renderCapo(capoProgression);
     });
     choices.append(b);
   }
-  li.append(choices, el("p", { className: "why hint", textContent: capoPreset.why }));
+  return choices;
+}
+
+function intentRow() {
+  const li = el("li", { className: "intent" });
+  // La resonancia primero: es lo que se viene a buscar a esta pestaña.
+  li.append(choiceRow("Qué buscar en el arreglo", [RESONANT, ...PRESETS.filter(p => p !== RESONANT), MELODIC],
+    capoPreset, INTENT_KEY, p => { capoPreset = p; }));
+  const melodic = capoPreset === MELODIC;
+  if (melodic) li.append(choiceRow("En qué voz va la línea", VOICES, capoVoice, VOICE_KEY, v => { capoVoice = v; }));
+  li.append(el("p", { className: "why hint", textContent: melodic ? `${MELODIC.why} ${capoVoice.why}` : capoPreset.why }));
   return li;
 }
 
@@ -350,7 +405,9 @@ function renderCapo(progression) {
   capoProgression = progression;
   capoColors = new Map(capoSuggestions(progression).map(cp => [cp.capo, cp]));
   // Sin la base de datos no hay digitaciones que elegir, así que queda el menú.
-  const arrangements = db ? capoArrangements(db, progression, 7, capoPreset) : [];
+  const arrangements = !db ? []
+    : capoPreset === MELODIC ? melodicArrangements(db, progression, 7, capoVoice.id)
+    : capoArrangements(db, progression, 7, capoPreset);
   if (arrangements.length) capoList.append(intentRow());
   const all = arrangements.length ? arrangements : [...capoColors.values()].map(cp => ({ capo: cp.capo }));
 
@@ -408,7 +465,7 @@ function chartOf(steps, { capo = 0, midis, under = openText }) {
     const name = markFrets(el("span", { className: "chord", textContent: s.sounding }), s.frets, capo, midis);
     name.dataset.root = rootOf(s.sounding);
     const svg = document.createElement("span");
-    svg.innerHTML = shapeSvg(s.position);
+    svg.innerHTML = shapeSvg(s.position, s.string);
     // Debajo de cada diagrama, lo que busca la intención: la nota de arriba
     // cuando se persigue una línea, las cuerdas al aire en lo demás.
     step.append(name, svg, el("span", {
@@ -603,6 +660,7 @@ function continuityDetails(steps, names, tuning = TUNINGS[0].midis, capo = 0, la
         span.classList.add(kind);
         if (c.still) span.classList.add("still");
         if (c.open) span.classList.add("open");
+        if (c.string === steps[k].string) span.classList.add("sung"); // la voz que lleva la línea melódica
         // La primera columna no lleva raya: no hay acorde anterior del que
         // venir, y el hueco vacío que dejaba descolgaba el mapa hacia dentro.
         if (k) {

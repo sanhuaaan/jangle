@@ -131,7 +131,8 @@ export function openString(p, stringIdx) {
 }
 
 // Diagrama de acorde como SVG autocontenido (hereda color vía currentColor).
-export function shapeSvg(p) {
+// `mark` es la cuerda que se señala, con color y con un aro: la que lleva la línea.
+export function shapeSvg(p, mark = -1) {
   const T = 16;   // margen superior (para × y ○)
   const SW = 10;  // separación entre cuerdas
   const FH = 15;  // alto de traste
@@ -158,8 +159,10 @@ export function shapeSvg(p) {
       el.push(`<text x="${x(s)}" y="${T - 4}" fill="currentColor" font-size="9" text-anchor="middle">×</text>`);
     } else if (f === 0) {
       el.push(`<circle cx="${x(s)}" cy="${T - 7}" r="3" fill="none" stroke="currentColor"/>`);
+      if (s === mark) el.push(`<circle class="sung" cx="${x(s)}" cy="${T - 7}" r="4.6"/>`);
     } else {
       el.push(`<circle cx="${x(s)}" cy="${T + FH * f - FH / 2}" r="3.8" fill="currentColor"/>`);
+      if (s === mark) el.push(`<circle class="sung" cx="${x(s)}" cy="${T + FH * f - FH / 2}" r="5.4"/>`);
     }
   });
   el.push("</svg>");

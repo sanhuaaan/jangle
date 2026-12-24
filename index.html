@@ -351,6 +351,10 @@
       padding: 0.4rem 0.3rem; border: var(--line) solid transparent; border-radius: var(--radius); }
     .chart .step.changed { border-color: var(--green); background: #22302a; }
     .chart .step svg { width: 3.6rem; height: auto; color: #c8c8d8; }
+    /* La nota que lleva la línea melódica: aro y color sobre su punto. */
+    .chart .sung { fill: var(--green); fill-opacity: 0.55; stroke: var(--green); stroke-width: 1.4; }
+    .voicegrid .cell.sung .note { outline: 1.5px solid var(--green); outline-offset: -1px; border-radius: 2px; }
+    .intent .choices + .choices { margin-top: 0.4rem; }
     .chart .top { font-family: ui-monospace, monospace; font-size: 0.8rem; color: #6fc79c; }
     /* Mapa de voces: una fila por voz, una columna por acorde. Toda voz que
        continúa lleva su raya: entera si la nota se queda (verde: el mismo dedo

@@ -481,3 +481,10 @@ tarda unos 10 ms y retocar una nota, entre 0,1 y 0,2 s; antes, solo los recorrid
 **Lo que queda abierto:** las notas no se arrastran, se mueven con botones o con el teclado; el tramo se elige por acordes enteros; las líneas de la guitarra
 necesitan acorde en todos los fragmentos; una voz de guitarra cambia de duración solo por su desfase o partiendo el acorde, porque su ritmo es el de la armonía; se comparan dos versiones a la vez, y las guardadas solo valen para una
 melodía con los mismos fragmentos y la misma afinación; en melodías de más de 24 fragmentos, «Otras maneras de conducirla» espera a que se llegue a ella y entonces sí tarda.
+
+### Cejilla, «Línea melódica» — hecha (2026-12-24)
+
+`line.js` y `melodicArrangements` (capo.js). Los otros seis criterios dan lo mismo que antes, comprobado en 54 casos contra la versión anterior.
+
+**Lo que queda abierto:** los pesos son a ojo y nadie los ha afinado tocando; no se sabe qué duración tiene cada acorde, así que el reposo solo se busca al final; una línea interior no pasa de una voz a otra; solo
+en afinación estándar, como toda la pestaña; y la base de datos de diagramas tiene digitaciones con notas ajenas (Gadd9 como xx3214) que este criterio descarta, pero los otros seis todavía pueden enseñar.
