@@ -33,7 +33,7 @@ import {
   gridSvg, overlaySvg, tracksOf, linksOf, silencesOf, pedalsOf, crossingsOf, motionsOf, noteAt, cellAt, momentAt, tensionsAt, tensionText, chordAt, diffOf, intervalName,
 } from "./arrange.js";
 import { createPlayer, due } from "./sound.js";
-import { carryChoices, chordFor, progressionOf, MODES, modeChords, lendersOf, natureOf, natureText, voiceChord } from "./harmonize.js";
+import { carryChoices, chordFor, progressionOf, drawableFor, MODES, modeChords, lendersOf, natureOf, natureText, voiceChord } from "./harmonize.js";
 import { PROFILES, explore, distance, storyOf, highlights, compareRow, readExplore, weightsOf } from "./counterpoint.js";
 import { originOf, relationOf, structureOf, optionsAt, SOURCES } from "./harmonize.js";
 import {
@@ -2593,4 +2593,17 @@ test("poner un acorde donde falta: se nota y es una propuesta de ese trozo", () 
   });
   const middle = chordFor(fragments, 2, chosen.with(2, null), D_MAJOR, DEFAULTS, STANDARD);
   assert.ok(![chosen[1].symbol, chosen[3].symbol].includes(middle.symbol));
+});
+
+test("enviar a progresión: un acorde sin diagrama va como el más parecido, y Cejilla no se queda en blanco", () => {
+  const has = s => !!findShape(guitarDb, s), C = { tonic: 0, mode: "major" };
+  assert.equal(drawableFor("E5/B", C, has), "Em/B");
+  assert.equal(drawableFor("F5", C, has), "F");
+  assert.equal(drawableFor("A9sus4", C, has), "A7sus4");
+  assert.equal(drawableFor("Fmaj7#11", C, has), "Fmaj7");
+  assert.equal(drawableFor("Am9/G", C, has), "Am9/G", "lo que tiene diagrama no se toca");
+  for (const symbol of ["Ebsus2/Bb", "C5", "G#5/D#", "Gadd9/A", "C7sus4/G", "D9sus4/A"]) assert.ok(has(drawableFor(symbol, C, has)), symbol);
+  assert.equal(findShape(guitarDb, "Gadd9/A").name, findShape(guitarDb, "Gadd9").name);
+  const sent = ["F/A", "Am", "Em7/B", "G6", "E5/B"].map(s => drawableFor(s, C, has));
+  assert.ok(capoArrangements(guitarDb, parseProgression(sent.join(" "))).length > 0);
 });

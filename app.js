@@ -25,7 +25,7 @@ import {
 import { createPlayer } from "./sound.js";
 import {
   APPROACHES, REGISTERS, ROLES, keyOf, fragmentsOf, proposeFor, pathFor, describe, readHarmony, writeHarmony, SOURCES,
-  carryChoices, chordFor, progressionOf, MODES, keyName, modeChords, natureText, structureOf, voiceChord,
+  carryChoices, chordFor, progressionOf, drawableFor, MODES, keyName, modeChords, natureText, structureOf, voiceChord,
 } from "./harmonize.js";
 import { voicingOf, playable } from "./generate.js";
 import { PROFILES, COLUMNS, readExplore, explore, distance, storyOf, highlights, compareRow } from "./counterpoint.js";
@@ -1506,29 +1506,34 @@ function harmonyPicked() {
 // móvil el campo no está a la vista desde aquí abajo. Devuelve el botón y el sitio donde contesta.
 const LEADS = [["tab-capo", "Cejilla"], ["tab-subs", "Sustituciones"], ["tab-retune", "Afinaciones"]];
 function sendParts(name, steps, fragments) {
-  const symbols = progressionOf(steps, fragments, tuning.midis), text = symbols.join(" ");
+  const own = progressionOf(steps, fragments, tuning.midis);
+  // Al pulsar y no antes: los diagramas pueden no haber llegado todavía.
+  const has = symbol => !db || playablePositions(db, symbol, 1).length > 0;
+  const ready = () => own.map(s => drawableFor(s, now.key, has));
   const answer = p("why sent", "");
   answer.setAttribute("role", "status");
   const send = () => {
+    const symbols = ready(), text = symbols.join(" ");
     useProgression(symbols, null, `De tu melodía · ${name} · alrededor de ${keyName(now.key)}`);
-    const bare = db ? [...new Set(symbols.filter(s => !playablePositions(db, s, 1).length))] : [];
+    const swapped = [...new Set(own.flatMap((s, i) => (s === symbols[i] ? [] : [`${s} va como ${symbols[i]}`])))];
     answer.replaceChildren(`Ya es tu progresión: ${text}. Seguir en `, ...LEADS.flatMap(([id, label]) => [button(label, `Abrir ${label} con esta progresión`, () => {
       const tab = document.querySelector(`#${id}`);
       tab.checked = true;
       tab.dispatchEvent(new Event("change", { bubbles: true }));
       scrollTo(0, 0);
     }), " "]));
-    if (bare.length) answer.append(`No hay diagramas de ${bare.join(" ni ")}, y sin ellos Cejilla solo enseña colores, no cómo tocarla: si la quieres ahí, simplifícalo${bare.length > 1 ? "s" : ""} en el campo.`);
+    if (swapped.length) answer.append(`${swapped.join(", ")}: Cejilla no tiene diagrama del original.`);
     answer.querySelector("button").focus({ preventScroll: true });
   };
-  const ask = button("Enviar a progresión", `Poner ${text} en la progresión de arriba`, () => {
+  const ask = button("Enviar a progresión", `Poner ${own.join(" ")} en la progresión de arriba`, () => {
+    const text = ready().join(" ");
     const there = input.value.trim().split(/[\s|,]+/).join(" ");
     if (!there || there === text) { send(); return; }
     answer.replaceChildren(`Ahora tienes ${there}. `, button("cambiarla", `Poner ${text} en su lugar`, send), " ",
       button("dejarla", "No tocar la progresión de arriba", () => { answer.replaceChildren(); ask.focus(); }));
     answer.querySelector("button").focus({ preventScroll: true });
   });
-  ask.disabled = !symbols.length;
+  ask.disabled = !own.length;
   return [ask, answer];
 }
 

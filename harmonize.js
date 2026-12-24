@@ -596,6 +596,19 @@ export function progressionOf(steps, fragments, tuning) {
   });
 }
 
+// El acorde más parecido con la misma fundamental que tenga diagrama (`has`), con el bajo que
+// llevara. Cejilla no saca nada de una progresión en cuanto uno no lo tiene, y aquí salen a
+// menudo (E5, A9sus4). A igual parecido, el más del tono y el más sencillo: E5 en Do es Em.
+export function drawableFor(symbol, key, has) {
+  if (has(symbol)) return symbol;
+  const [chord, bass] = symbol.split("/");
+  const { root, chromas } = structureOf(chord);
+  const cost = s => 10 * (s.chromas.filter(c => !chromas.includes(c)).length + chromas.filter(c => !s.chromas.includes(c)).length)
+    + s.chromas.reduce((n, c) => n + outsideness(c, key), 0) * 2 + s.color;
+  const best = ALL.filter(s => s.root === root && has(s.symbol)).sort((a, b) => cost(a) - cost(b))[0];
+  return !best ? symbol : bass ? `${best.symbol}/${bass}` : best.symbol;
+}
+
 // ── Lo elegido, en este navegador ───────────────────────────────────────────
 // Va aparte de la pieza: la melodía es lo dado y esto, una lectura suya. Cada
 // elección es { symbol, under, frets, tuning, seats, locked } por fragmento: `symbol` null si es

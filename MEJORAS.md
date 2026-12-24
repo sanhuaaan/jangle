@@ -491,6 +491,6 @@ en afinación estándar, como toda la pestaña; y la base de datos de diagramas 
 
 ### De Melodía a la progresión — hecha (2026-12-24)
 
-«Enviar a progresión» en todas las armonizaciones enteras. **Lo que queda abierto:** `5`, `9sus4` y `maj7#11` no están en la base de datos de diagramas, y con uno solo Cejilla se queda sin
-arreglos para toda la progresión (se avisa al enviar); Cejilla enseña el nombre de una inversión, pero sus diagramas no garantizan ese bajo, ya antes de esto; y el modo se cuenta, pero
+«Enviar a progresión» en todas las armonizaciones enteras. **Lo que queda abierto:** `5`, `9sus4` y `maj7#11` no están en la base de datos de diagramas, así
+que se envían como el más parecido que sí (`drawableFor`); Cejilla enseña el nombre de una inversión, pero sus diagramas no garantizan ese bajo, ya antes de esto; y el modo se cuenta, pero
 las reglas siguen estimando una tonalidad mayor.

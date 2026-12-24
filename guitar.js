@@ -87,7 +87,8 @@ export function findShape(db, symbol) {
   const c = Chord.get(symbol);
   if (!c.tonic) return null;
   // Tipo de tonal si lo conoce; si no, el sufijo textual tal cual (add9, madd9, 7sus4, 13…).
-  const suffix = SUFFIX_BY_TYPE[c.type] ?? symbol.replace(/^[A-G](#|b)?/, "");
+  // Sin el bajo, que no va en la BD: Gadd9/A se dibuja como Gadd9, igual que C/E como C.
+  const suffix = SUFFIX_BY_TYPE[c.type] ?? symbol.replace(/^[A-G](#|b)?/, "").replace(/\/[A-G](#|b)?$/, "");
   const key = dbSpelling(c.tonic);
   const entry = (db.chords[key.replace("#", "sharp")] || []).find(e => e.suffix === suffix);
   if (!entry) return null;

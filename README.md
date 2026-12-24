@@ -324,7 +324,8 @@ Cada recorrido, cada solución de *Explorar* y cada manera de conducir las voces
 campo de arriba por el mismo camino que «usar estos acordes», así que es una progresión corriente: se edita, va en la URL y la leen Cejilla, Sustituciones y Afinaciones. Si allí
 había otra, se enseña y se pregunta antes de cambiarla. Encima queda dicho de dónde viene y alrededor de qué centro y modo (*De tu melodía · Color · alrededor de A dórico*).
 
-Va un acorde por fragmento, con sus tensiones y con el bajo si no es la fundamental (`progressionOf`). No van las digitaciones ni la melodía: un cifrado no las cuenta.
+Va un acorde por fragmento, con sus tensiones y con el bajo si no es la fundamental (`progressionOf`). Si de alguno no hay diagrama, va el más parecido que lo tenga (`E5` como `Em`,
+`A9sus4` como `A7sus4`) y se dice, porque con uno solo sin diagrama Cejilla no saca ninguna digitación. No van las digitaciones ni la melodía: un cifrado no las cuenta.
 
 ### Las voces
 
