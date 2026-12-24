@@ -34,7 +34,7 @@ const TENSION = {
 // Sufijos que un guitarrista lee de un vistazo. Son el repertorio que manejan
 // guitar.js y capo.js, y sirven para que la lectura evidente gane a la
 // rebuscada: tres notas C-E-G son "C" antes que "Em#5" con C en el bajo.
-const COMMON = new Set([
+export const COMMON = new Set([
   "", "m", "5", "7", "m7", "maj7", "mmaj7", "6", "m6", "sus2", "sus4", "7sus4",
   "dim", "dim7", "aug", "m7b5", "add9", "madd9", "9", "m9", "maj9", "11", "m11", "13", "6/9",
 ]);
@@ -115,6 +115,9 @@ export function spell(steps) {
 
   // Separador cuando dos cifras quedarían pegadas: G6 con 11ª es G6/11, no G611.
   const t = tensions();
+  // Y paréntesis si la alteración quedaría pegada a la fundamental: G con b6 es
+  // G(b6), que Gb6 se lee sol bemol.
+  if (!core && /^[#b]/.test(t)) return `(${t})`;
   return core + (/\d$/.test(core) && /^\d/.test(t) ? "/" : "") + t;
 }
 
@@ -144,7 +147,13 @@ const score = (suffix, isBass) =>
 export function identify(frets, tuning) {
   const notes = soundingNotes(frets, tuning);
   const pcs = [...new Set(notes.map(n => n.note))]; // Set conserva el orden: pcs[0] es el bajo
-  if (pcs.length < 2) return { notes, pcs, candidates: [] };
+  return { notes, pcs, candidates: readings(pcs) };
+}
+
+// Las lecturas de unas notas distintas, la del bajo primero, vengan de donde
+// vengan: del mástil o, en Melodía, de la guitarra y la otra voz juntas.
+export function readings(pcs) {
+  if (pcs.length < 2) return [];
 
   const bass = pcs[0];
   const read = (root, rootless) => {
@@ -187,7 +196,6 @@ export function identify(frets, tuning) {
 
   // Las lecturas cuya fundamental suena van siempre delante: son las notas que el
   // guitarrista tiene pisadas, y lo que falta es siempre más discutible.
-  const candidates = [...pcs.map(root => read(root, false)), ...rootless]
+  return [...pcs.map(root => read(root, false)), ...rootless]
     .sort((a, b) => (a.rootless ? 1 : 0) - (b.rootless ? 1 : 0) || b.score - a.score);
-  return { notes, pcs, candidates };
 }

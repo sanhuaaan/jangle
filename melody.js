@@ -17,7 +17,7 @@ import { MAX_FRET } from "./guitar.js";
 //
 // Una línea es `{ notes }`, y cada nota:
 //
-//   { midi, name, duration, position }
+//   { midi, name, duration, position, change }
 //
 // - `midi` es la altura real y la que manda. `name` es cómo se ha escrito
 //   (Db4 y C#4 son el mismo midi), y siempre nombra ese midi.
@@ -26,6 +26,9 @@ import { MAX_FRET } from "./guitar.js";
 //   índice o un inicio sería tener que cuadrarlos al reordenar.
 // - `position` es { string, fret } (0 = 6ª, como en todo Jangle), o null si nadie
 //   ha elegido dónde tocarla.
+// - `change` dice si aquí cambia el acorde: true, false, o null para que lo
+//   decida la lectura de la línea (harmonize.js). Es de la nota y no de una lista
+//   de cortes aparte para que sobreviva a mover e insertar.
 //
 // Todas las operaciones devuelven una pieza o una línea nueva: así deshacer es
 // guardar la anterior.
@@ -41,8 +44,8 @@ export const emptyPiece = () => ({ version: VERSION, melody: emptyLine(), bass: 
 // La octava es la que suena: la 6ª al aire es E2 y la 1ª, E4.
 export const pitchName = midi => `${noteName(midi)}${Math.floor(midi / 12) - 1}`;
 
-export const makeNote = (midi, { name = pitchName(midi), duration = null, position = null } = {}) =>
-  ({ midi, name, duration, position });
+export const makeNote = (midi, { name = pitchName(midi), duration = null, position = null, change = null } = {}) =>
+  ({ midi, name, duration, position, change });
 
 const PITCH = /^([a-g])(##|bb|#|b)?(-?\d)?$/i;
 
@@ -83,12 +86,15 @@ export function moveNote(line, from, to) {
 export const setDuration = (line, i, duration) =>
   ({ ...line, notes: line.notes.with(i, { ...line.notes[i], duration }) });
 
+export const setChange = (line, i, change) =>
+  ({ ...line, notes: line.notes.with(i, { ...line.notes[i], change }) });
+
 // Cambiar la altura conserva el sitio en la secuencia y la duración. La posición
 // es la de la nota nueva; si solo cambia la grafía, sigue valiendo la que había.
 export function setPitch(line, i, note) {
   const old = line.notes[i];
   const position = note.position ?? (note.midi === old.midi ? old.position : null);
-  return { ...line, notes: line.notes.with(i, { ...note, duration: old.duration, position }) };
+  return { ...line, notes: line.notes.with(i, { ...note, duration: old.duration, change: old.change, position }) };
 }
 
 // Subir o bajar sin salirse de la cuerda mientras quepa, que es lo que haría la
@@ -124,6 +130,7 @@ const validNote = n => {
     name: typeof n.name === "string" && Note.midi(n.name) === n.midi ? n.name : undefined,
     duration: Number.isFinite(n.duration) && n.duration > 0 ? n.duration : null,
     position: at && inside(at.string, 5) && inside(at.fret, MAX_FRET) ? { string: at.string, fret: at.fret } : null,
+    change: typeof n.change === "boolean" ? n.change : null,
   });
 };
 

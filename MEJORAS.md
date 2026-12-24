@@ -428,3 +428,13 @@ una melodía fija, con un bajo que también puede serlo, construyendo con la gui
 que falta decidir cómo se alinean con las notas (por tiempos, o acorde a nota si no hay ritmo); los
 silencios, que serían una entrada más de la línea y no un inicio guardado; y nombrar las notas del mástil según
 el centro tonal, que hoy salen siempre con la tabla de `NOTES`.
+
+### Fase 2, armonizar — hecha (2026-12-24)
+
+`harmonize.js`: papeles y fragmentos, centro tonal, estructuras, sonoridad, propuestas variadas y un recorrido entero por
+enfoque. Se apoya en `generateShapes` (modo `loose`), `readings` (la lectura de `identify`) y `linkCost`.
+
+**Lo que conviene decidir antes de la fase 3:** los pesos están puestos de oído sobre dos melodías, sin medir contra nada;
+el bajo externo se guarda pero no entra en el coste, porque falta alinearlo con los fragmentos; el generador no admite
+cuerdas mudas en medio, que deja fuera los voicings de jazz tipo `3x443x`; los nombres salen con la tabla de `NOTES` (`C#m` y no
+`Dbm` en La bemol); y los modos distintos de mayor y menor no existen: un re dórico se lee como menor con una nota prestada.

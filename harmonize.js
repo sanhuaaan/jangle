@@ -1,0 +1,430 @@
+import { Chord, Note } from "tonal";
+import { noteName } from "./notes.js";
+import { detectKey, parseProgression } from "./rules.js";
+import { generateShapes, voicingOf } from "./generate.js";
+import { readings, degreeName, COMMON } from "./identify.js";
+import { linkCost, openStrings } from "./reharm.js";
+
+// Armonizar una melodía: qué puede tocar la guitarra debajo (o encima) de una voz
+// que ya está puesta. Cuatro cosas distintas, que no se mezclan:
+//
+// - la melodía y el bajo, voces externas: vienen de melody.js y aquí solo se leen;
+// - la estructura: el acorde que toca LA GUITARRA (`symbol`), sin contar la melodía;
+// - el voicing: esa estructura en unos trastes (los de generate.js);
+// - la sonoridad: lo que resulta de juntar el voicing con la melodía.
+//
+// Que la melodía no esté en el acorde no se penaliza en ningún sitio. Un F#m
+// debajo de un D no es «un acorde que no contiene la nota»: es un Dmaj7 entre los
+// dos. Lo que se mira son los intervalos que se forman de verdad.
+//
+// Nada se prohíbe: todo son costes, y los mandos deciden hasta el signo de algunos.
+
+// ── Leer la melodía ─────────────────────────────────────────────────────────
+
+const isStep = d => d !== 0 && Math.abs(d) <= 2;
+
+export const ROLES = {
+  structural: "nota de apoyo",
+  passing: "nota de paso",
+  neighbor: "bordadura",
+  appoggiatura: "apoyatura",
+  resolution: "resolución",
+};
+const isWeak = role => role === "passing" || role === "neighbor";
+
+// Qué hace cada nota respecto a sus vecinas. Sin compás no hay partes fuertes, así
+// que manda el dibujo; donde hay duraciones, una nota más larga que sus vecinas
+// no puede ser de paso. Una escala entera no es toda de paso: a la tercera se apoya.
+export function rolesOf(notes) {
+  const roles = [];
+  notes.forEach((n, i) => {
+    const prev = notes[i - 1], next = notes[i + 1];
+    const a = prev ? n.midi - prev.midi : null;
+    const b = next ? next.midi - n.midi : null;
+    const long = n.duration !== null && [prev, next].some(x => x && x.duration !== null && x.duration < n.duration);
+    const run = isWeak(roles[i - 1]) && isWeak(roles[i - 2]);
+    let role = "structural";
+    if (prev && next && !long && !run && isStep(a) && isStep(b)) {
+      if (Math.sign(a) === Math.sign(b)) role = "passing";
+      else if (next.midi === prev.midi) role = "neighbor";
+    } else if (prev && next && Math.abs(a) > 2 && isStep(b) && Math.sign(a) !== Math.sign(b)) role = "appoggiatura";
+    else if (prev && !next && isStep(a)) role = "resolution";
+    roles.push(role);
+  });
+  return roles;
+}
+
+// Los trozos de melodía que comparten acorde. Las notas de paso y las bordaduras
+// se quedan con el acorde anterior, salvo que `everyNote` o la propia nota
+// (`change`) digan otra cosa. Cada nota pesa lo que su papel y lo que dura.
+export function fragmentsOf(line, { everyNote = false } = {}) {
+  const roles = rolesOf(line.notes);
+  const out = [];
+  line.notes.forEach((note, index) => {
+    const role = roles[index];
+    const n = { ...note, index, role, weight: (isWeak(role) ? 0.35 : 1) * (note.duration ?? 1) };
+    if (!index || (note.change ?? (everyNote || !isWeak(role)))) out.push({ start: index, notes: [n] });
+    else out.at(-1).notes.push(n);
+  });
+  const times = new Map();
+  return out.map(f => {
+    const midis = f.notes.map(n => n.midi).join(".");
+    times.set(midis, (times.get(midis) ?? 0) + 1);
+    const total = f.notes.reduce((s, n) => s + n.weight, 0);
+    const notes = f.notes.map(n => ({ ...n, weight: n.weight / total }));
+    return {
+      start: f.start,
+      notes,
+      // La que manda en el nombre conjunto: la de más peso.
+      main: notes.reduce((a, b) => (b.weight > a.weight ? b : a)),
+      // Por sus notas y no por su sitio: insertar algo antes no pierde lo elegido.
+      id: `${midis}#${times.get(midis)}`,
+    };
+  });
+}
+
+const SCALES = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10] };
+
+// Desde qué centro se lee. Si no se ha dicho, se saca de los acordes del contexto
+// o de las notas, y `source` lo cuenta para que la pantalla no lo dé por cierto.
+export function keyOf(piece) {
+  const given = piece.key && Note.chroma(piece.key.tonic);
+  if (piece.key?.mode) return { tonic: given, mode: piece.key.mode, source: "given" };
+  if (!piece.key && piece.chords) {
+    return { tonic: detectKey(parseProgression(piece.chords.map(c => c.symbol).join(" "))), mode: "major", source: "chords" };
+  }
+  const { notes } = piece.melody;
+  if (!notes.length) return { tonic: given ?? 0, mode: "major", source: given == null ? "melody" : "mode" };
+  let best = null;
+  for (let tonic = 0; tonic < 12; tonic++) {
+    if (given != null && tonic !== given) continue;
+    for (const mode of ["major", "minor"]) {
+      const step = n => (n.midi - tonic + 120) % 12;
+      const triad = [0, 7, mode === "major" ? 4 : 3];
+      const score = notes.reduce((s, n) => s + (SCALES[mode].includes(step(n)) ? 1 : 0) + (triad.includes(step(n)) ? 0.2 : 0), 0)
+        + (step(notes.at(-1)) === 0 ? 0.7 : 0) + (step(notes[0]) === 0 ? 0.5 : 0);
+      if (!best || score > best.score) best = { tonic, mode, score };
+    }
+  }
+  return { tonic: best.tonic, mode: best.mode, source: given == null ? "melody" : "mode" };
+}
+
+// Cuánto se sale una nota del centro: 0 si es de la escala, poco la sensible del
+// menor, medio si viene prestada del otro modo, y entero si es cromática.
+function outsideness(chroma, key) {
+  const step = (chroma - key.tonic + 12) % 12;
+  if (SCALES[key.mode].includes(step)) return 0;
+  if (key.mode === "minor" && step === 11) return 0.25;
+  return SCALES[key.mode === "major" ? "minor" : "major"].includes(step) ? 0.5 : 1;
+}
+
+// ── Estructuras ─────────────────────────────────────────────────────────────
+
+// El repertorio y cuánto color lleva cada una, de 0 (tríada) a 3. Añadir una
+// estructura es añadir una línea, con un sufijo que entienda tonal.
+const STRUCTURES = {
+  "": 0, m: 0, 5: 0, dim: 0.6, aug: 1,
+  sus2: 0.9, sus4: 0.9, 6: 1, m6: 1.3, add9: 1.2, madd9: 1.3,
+  maj7: 1.5, m7: 1.3, 7: 1.3, m7b5: 1.6, dim7: 1.7, mMaj7: 2, "7sus4": 1.7,
+  maj9: 2.2, m9: 2.2, 9: 2.2, "69": 2.1, "9sus4": 2.4, "7b9": 2.6, "7#9": 2.7,
+  m11: 2.8, "maj7#11": 2.8, 13: 3, maj13: 3,
+};
+
+export const ALL = Array.from({ length: 12 }, (_, root) => Object.entries(STRUCTURES).map(([suffix, color]) => {
+  const symbol = noteName(root) + suffix;
+  const chord = Chord.get(symbol);
+  const steps = chord.notes.map(n => (Note.chroma(n) - root + 12) % 12);
+  return { symbol, root, suffix, color, chromas: chord.notes.map(Note.chroma), third: steps.includes(3) || steps.includes(4) };
+})).flat();
+
+// ── Sonoridad: la melodía contra la guitarra ────────────────────────────────
+
+// Cómo se oye cada distancia real entre dos notas. El semitono y la novena menor
+// rozan; a más de dos octavas el roce se deshace en color.
+function hear(distance) {
+  const d = Math.abs(distance), pc = d % 12;
+  if (pc === 0) return "double";
+  if (pc === 1) return d > 24 ? "color" : "rub";
+  return [2, 6, 10, 11].includes(pc) ? "color" : "consonant";
+}
+
+// Una nota de melodía contra un voicing: los hechos, sin opinar. `relations` va de
+// grave a aguda y dice qué es cada nota de la guitarra VISTA DESDE la melodía.
+export function sonority(melody, midis) {
+  const relations = midis.map(midi => ({
+    midi,
+    note: noteName(midi),
+    distance: midi - melody,
+    degree: midi % 12 === melody % 12 ? (midi === melody ? "unísono" : "la misma nota") : degreeName(noteName(melody), noteName(midi)),
+    kind: hear(midi - melody),
+  }));
+  const count = kind => relations.filter(r => r.kind === kind).length;
+  return {
+    relations,
+    rubs: count("rub"), colors: count("color"), doubles: count("double"),
+    unison: midis.includes(melody),
+    above: midis.filter(m => m > melody).length,
+    near: midis.filter(m => m !== melody && Math.abs(m - melody) <= 2).length,
+  };
+}
+
+// Lo que un voicing tiene de suyo, sin melodía. `mud`: notas demasiado juntas
+// en el registro grave, donde se emborronan. `cluster`: notas a un tono o menos.
+function measure(v) {
+  let mud = 0, cluster = 0;
+  for (let i = 1; i < v.midis.length; i++) {
+    const gap = v.midis[i] - v.midis[i - 1];
+    if (v.midis[i - 1] < 43 ? gap <= 5 : v.midis[i - 1] < 50 && gap <= 4) mud++;
+    if (gap <= 2) cluster++;
+  }
+  return {
+    ...v, mud, cluster,
+    open: openStrings(v.frets),
+    mean: v.midis.reduce((a, b) => a + b, 0) / v.midis.length,
+    span: v.midis.at(-1) - v.midis[0],
+  };
+}
+
+// ── Mandos y enfoques ───────────────────────────────────────────────────────
+
+// Todos llegan al coste. `freedom`, `tension` y `ring` van de 0 a 1; `density` es
+// cuántas notas toca la guitarra; `register`, dónde.
+export const REGISTERS = [
+  { id: "any", name: "da igual", mean: null },
+  { id: "low", name: "grave", mean: 48 },
+  { id: "mid", name: "medio", mean: 56 },
+  { id: "high", name: "agudo", mean: 65 },
+];
+
+// Un enfoque es un punto de partida para tres de los mandos: no hay otro motor
+// detrás, y moverlos a mano es un quinto enfoque tan bueno como estos.
+export const APPROACHES = [
+  { id: "diatonic", name: "Diatónica", why: "Se queda en las notas del centro tonal. Cambia de acorde sin cambiar de sitio.", w: { freedom: 0, tension: 0.1, ring: 0.45 } },
+  { id: "color", name: "Color", why: "Séptimas, novenas y suspensiones: la melodía pasa a ser una nota más de un acorde más grande.", w: { freedom: 0.3, tension: 0.7, ring: 0.45 } },
+  { id: "open", name: "Abierta", why: "Pocas certezas: acordes a medias, notas comunes y cuerdas al aire que se quedan sonando.", w: { freedom: 0.2, tension: 0.4, ring: 1 } },
+  { id: "free", name: "Libre", why: "Acordes prestados del otro modo y cromatismos: la misma melodía vista desde otra habitación.", w: { freedom: 1, tension: 0.5, ring: 0.45 } },
+];
+export const DEFAULTS = { ...APPROACHES[0].w, density: 4, register: "any", everyNote: false };
+
+// Lo que cuesta la estructura en este centro, antes de saber dónde se toca. Con
+// libertad alta el signo se da la vuelta, pero solo para la primera nota de fuera
+// (o dos prestadas): con más, el centro deja de oírse y ya no hay de qué salirse.
+function structureCost(s, fragment, key, opt) {
+  const outside = s.chromas.reduce((n, c) => n + outsideness(c, key), 0);
+  // Una melodía que no está en el acorde ya le pone color.
+  const added = s.chromas.includes(fragment.main.midi % 12) ? 0 : 0.8;
+  return Math.min(1, outside) * (4 - 5.5 * opt.freedom) + Math.max(0, outside - 1) * (4 - 2.8 * opt.freedom)
+    + 1.2 * Math.abs(s.color + added - 3 * opt.tension)
+    + (s.third ? 0 : 1.4 * (0.75 - opt.ring));
+}
+
+const rubCost = opt => 3 - 2 * opt.tension;
+
+// Para no digitar trescientas estructuras: los roces que se pueden prever sabiendo
+// solo los nombres (la melodía un semitono por encima de una nota del acorde). Pesan
+// poco: puesta esa nota por encima de la melodía, el roce es una séptima mayor.
+const expectedRubs = (s, fragment) => fragment.notes.reduce((sum, n) =>
+  sum + n.weight * s.chromas.filter(c => (n.midi - c + 120) % 12 === 1).length, 0);
+
+// Lo que cuesta tocarla así: contra cada nota del fragmento, según su peso, y por
+// cómo cae en la guitarra.
+function voicingCost(v, s, fragment, opt) {
+  let cost = 0;
+  for (const n of fragment.notes) {
+    let c = 0;
+    for (const m of v.midis) {
+      const kind = hear(m - n.midi);
+      if (kind === "rub") c += rubCost(opt);
+      else if (kind === "color") c += 0.3 - 0.6 * opt.tension;
+      else if (kind === "double") c += m === n.midi ? 0.7 : 0.35;
+      if (m > n.midi) c += 0.15; // la guitarra asoma por encima de la voz
+      if (kind === "color" && Math.abs(m - n.midi) === 2) c += 0.4; // y aquí se le pega
+    }
+    cost += n.weight * c;
+  }
+  cost += 1.3 * Math.abs(v.midis.length - opt.density);
+  cost += 1.2 * v.mud + 0.4 * v.cluster;
+  // De cerrado (-1) a abierto (+1): cuerdas al aire y notas separadas.
+  cost -= (2 * opt.ring - 1) * (0.9 * v.open + 0.8 * Math.min(2, v.span / 12 - 1));
+  const { mean } = REGISTERS.find(r => r.id === opt.register);
+  // Dando igual el registro, un empujón leve hacia donde la guitarra respira.
+  cost += mean === null ? Math.abs(v.mean - 54) / 6 : Math.abs(v.mean - mean) / 2.5;
+  // La fundamental puede ponerla la melodía; si no la pone nadie, se echa de menos.
+  if (!v.pcs.has(s.root) && fragment.main.midi % 12 !== s.root) cost += 1.2;
+  // Una tríada a medias dice menos de lo que promete, salvo que se busque eso.
+  if (s.chromas.length === 3 && v.pcs.size < 3) cost += 1.2 * (1.2 - opt.ring);
+  if (v.bass % 12 !== s.root) cost += 0.4;
+  return cost + 0.1 * v.baseFret;
+}
+
+const shapes = new Map();
+function shapesFor(symbol, tuning) {
+  const key = `${symbol}|${tuning.join()}`;
+  if (!shapes.has(key)) shapes.set(key, generateShapes(symbol, tuning, Infinity, { loose: true }).map(measure));
+  return shapes.get(key);
+}
+
+// ── Propuestas ──────────────────────────────────────────────────────────────
+
+// Cómo se lleva una propuesta con la de al lado: la mano cerca, notas que se
+// quedan y no repetir el mismo acorde. La conducción voz a voz es otra fase.
+const NEIGHBOR = { w: { hand: 0.25, still: 0.4, common: 0.4, repeat: 2.5 } };
+
+const TRIED = 60; // estructuras que se llegan a digitar por fragmento
+const VARIANTS = 4; // digitaciones distintas de cada una
+
+// Dos digitaciones son la misma idea si caen en el mismo sitio con el mismo grosor.
+const alike = (a, b) => Math.abs(a.mean - b.mean) < 3 && Math.abs(a.baseFret - b.baseFret) < 3;
+
+// Todo lo que se puede hacer en un fragmento, una entrada por estructura con sus
+// mejores digitaciones, de menos a más coste. `prev` y `next` son los voicings
+// elegidos a los lados, si los hay.
+export function candidates(fragment, key, opt, tuning, { prev = null, next = null } = {}) {
+  return ALL
+    .map(s => ({ s, base: structureCost(s, fragment, key, opt) }))
+    .map(x => ({ ...x, guess: x.base + 0.4 * rubCost(opt) * expectedRubs(x.s, fragment) }))
+    .sort((a, b) => a.guess - b.guess)
+    .slice(0, TRIED)
+    .map(({ s, base }) => {
+      const ranked = shapesFor(s.symbol, tuning)
+        .map(v => ({
+          v,
+          cost: base + voicingCost(v, s, fragment, opt)
+            + (prev ? linkCost(prev, v, NEIGHBOR) : 0) + (next ? linkCost(v, next, NEIGHBOR) : 0),
+        }))
+        .sort((a, b) => a.cost - b.cost);
+      const picks = [];
+      for (const x of ranked) {
+        if (picks.length === VARIANTS) break;
+        if (!picks.some(p => alike(p.v, x.v))) picks.push(x);
+      }
+      return { structure: s, cost: picks[0]?.cost, voicings: picks.map(x => ({ ...x.v, cost: x.cost })) };
+    })
+    .filter(c => c.voicings.length)
+    .sort((a, b) => a.cost - b.cost);
+}
+
+// Cuánto se parecen dos propuestas al oído: las mismas notas son la misma idea
+// aunque una se llame Am7 y la otra C6.
+function likeness(a, b) {
+  const x = a.voicings[0].pcs, y = b.voicings[0].pcs;
+  let common = 0;
+  for (const c of x) if (y.has(c)) common++;
+  const overlap = common / (x.size + y.size - common);
+  return 4 * overlap ** 2 + (overlap === 1 ? 6 : 0)
+    + (a.structure.root === b.structure.root ? 1.5 : 0)
+    + (a.structure.suffix === b.structure.suffix ? 0.7 : 0);
+}
+
+// Pocas y distintas: cada una se elige por lo que cuesta y por lo que se parece a
+// las que ya están. Por eso no salen ordenadas por coste ni llevan puntuación.
+export function proposeFor(fragment, key, opt, tuning, around = {}, count = 6) {
+  const pool = candidates(fragment, key, opt, tuning, around);
+  const out = [];
+  while (out.length < count && pool.length) {
+    let best = 0, bestCost = Infinity;
+    pool.forEach((c, i) => {
+      const cost = c.cost + out.reduce((n, o) => Math.max(n, likeness(c, o)), 0);
+      if (cost < bestCost) { best = i; bestCost = cost; }
+    });
+    out.push(pool.splice(best, 1)[0]);
+  }
+  return out;
+}
+
+// Volver enseguida al mismo acorde se paga; volver más tarde es forma, y es gratis.
+const RECENT = 3, RETURN = 1.3, BEAM = 40;
+
+// Una armonización entera, para comparar la melodía vista de varias maneras. Los
+// enlaces son los del motor de siempre, pero no va por bestChain: ese camino solo
+// recuerda el acorde anterior, y aquí hace falta saber los últimos para no quedarse
+// alternando dos. Haz en vez de óptimo, que tampoco hay una solución que encontrar.
+export function pathFor(fragments, key, opt, tuning) {
+  let beam = [{ cost: 0, chain: [] }];
+  for (const f of fragments) {
+    const layer = proposeFor(f, key, opt, tuning, {}, 12).flatMap(c => c.voicings.slice(0, 3));
+    beam = beam
+      .flatMap(b => layer.map(v => ({
+        chain: [...b.chain, v],
+        cost: b.cost + v.cost
+          + (b.chain.length ? linkCost(b.chain.at(-1), v, NEIGHBOR) : 0)
+          + RETURN * b.chain.slice(-RECENT, -1).filter(p => p.symbol === v.symbol).length,
+      })))
+      .sort((a, b) => a.cost - b.cost)
+      .slice(0, BEAM);
+  }
+  return beam[0]?.chain ?? [];
+}
+
+// ── Contarlo ────────────────────────────────────────────────────────────────
+
+// Lo que hay que enseñar de un voicing puesto debajo de un fragmento. Vale igual
+// para una propuesta que para unos trastes retocados a mano (sin `symbol`: se lee).
+export function describe(symbol, frets, fragment, tuning) {
+  const v = voicingOf(symbol, frets, tuning);
+  if (!v) return null;
+  const { main } = fragment;
+  const guitar = [...new Set(v.midis.map(noteName))];
+  const name = symbol ?? readings(guitar)[0]?.symbol ?? guitar[0];
+  const chord = Chord.get(name.split("/")[0]);
+  const root = chord.tonic && noteName(Note.chroma(chord.tonic));
+  const missing = chord.notes.map(n => noteName(Note.chroma(n))).filter(n => !guitar.includes(n));
+
+  // El nombre de las dos cosas juntas. Si desde la fundamental de la guitarra sale
+  // un cifrado corriente, se lee desde ahí; si no, desde donde sí salga.
+  const together = [...new Set([...v.midis, main.midi].sort((a, b) => a - b).map(noteName))];
+  const read = readings(together);
+  const own = read.find(r => r.root === root);
+  const joint = own && COMMON.has(own.suffix) ? own : read.find(r => COMMON.has(r.suffix)) ?? own ?? read[0];
+  return {
+    ...v, symbol: name, guitar, missing,
+    inversion: root && guitar[0] !== root && guitar.includes(root) ? guitar[0] : null,
+    joint: joint?.symbol ?? together[0],
+    melodyDegree: joint ? degreeName(joint.root, noteName(main.midi)) : null,
+    facts: sonority(main.midi, v.midis),
+    // Las otras notas del fragmento solo se nombran si rozan: es lo que se oirá.
+    passingRubs: fragment.notes.filter(n => n !== main)
+      .flatMap(n => sonority(n.midi, v.midis).relations.filter(r => r.kind === "rub").map(r => ({ melody: n.name, note: r.note }))),
+  };
+}
+
+// ── Lo elegido, en este navegador ───────────────────────────────────────────
+// Va aparte de la pieza: la melodía es lo dado y esto, una lectura suya. Cada
+// elección es { symbol, frets, tuning } por fragmento; `symbol` null si es a mano.
+
+export const KEY = "jangle.harmony";
+const within = (v, lo, hi, d) => (Number.isFinite(v) && v >= lo && v <= hi ? v : d);
+
+export function parseHarmony(raw) {
+  const { opt = {}, choices = {} } = JSON.parse(raw) ?? {};
+  const midis = (a, lo, hi) => Array.isArray(a) && a.length === 6 && a.every(x => Number.isInteger(x) && x >= lo && x <= hi);
+  return {
+    opt: {
+      freedom: within(opt.freedom, 0, 1, DEFAULTS.freedom),
+      tension: within(opt.tension, 0, 1, DEFAULTS.tension),
+      ring: within(opt.ring, 0, 1, DEFAULTS.ring),
+      density: within(opt.density, 3, 6, DEFAULTS.density),
+      register: REGISTERS.some(r => r.id === opt.register) ? opt.register : DEFAULTS.register,
+      everyNote: opt.everyNote === true,
+    },
+    choices: Object.fromEntries(Object.entries(choices)
+      .filter(([, c]) => midis(c?.frets, -1, 15) && midis(c?.tuning, 0, 127))
+      .map(([id, c]) => [id, { symbol: typeof c.symbol === "string" && Chord.get(c.symbol).tonic ? c.symbol : null, frets: c.frets, tuning: c.tuning }])),
+  };
+}
+
+export function readHarmony(storage) {
+  try {
+    return parseHarmony((storage ?? globalThis.localStorage).getItem(KEY) ?? "{}");
+  } catch {
+    return { opt: { ...DEFAULTS }, choices: {} };
+  }
+}
+
+export function writeHarmony(harmony, storage) {
+  try {
+    (storage ?? globalThis.localStorage).setItem(KEY, JSON.stringify(harmony));
+  } catch {
+    throw new Error("El navegador no ha dejado guardar la armonización: se perderá al cerrar la página.");
+  }
+}

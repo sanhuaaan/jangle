@@ -1,4 +1,4 @@
-import { Chord, Note } from "tonal";
+import { Chord, Interval, Note } from "tonal";
 import { TUNINGS, MAX_FRET } from "./guitar.js";
 import { RESONANT, bestChain, nodeCostFor, layerNode, chainTotals } from "./reharm.js";
 import { optionsFor, isAdornment } from "./rules.js";
@@ -41,10 +41,48 @@ function fingersNeeded(frets) {
   return (barre ? 1 : atMin) + fretted.filter(f => f > min).length;
 }
 
+// Unos trastes, con todo lo que el motor de costes y los diagramas necesitan
+// saber de ellos. Null si no suena nada.
+export function voicingOf(symbol, frets, tuning = TUNINGS[0].midis) {
+  const sounding = frets
+    .map((f, i) => (f < 0 ? null : { midi: tuning[i] + f, stringIdx: i }))
+    .filter(Boolean);
+  if (!sounding.length) return null;
+  const midis = sounding.map(s => s.midi).sort((a, b) => a - b);
+  const fretted = frets.filter(f => f > 0);
+  const baseFret = !fretted.length || Math.max(...fretted) <= SPAN ? 1 : Math.min(...fretted);
+  const top = sounding.reduce((a, b) => (b.midi > a.midi ? b : a));
+  return {
+    symbol,
+    position: { frets: frets.map(f => (f <= 0 ? f : f - baseFret + 1)), baseFret },
+    frets: [...frets], midis, bass: midis[0], pcs: new Set(midis.map(m => m % 12)),
+    top: top.midi, topString: top.stringIdx, baseFret,
+  };
+}
+
+// Lo que un acorde no puede perder cuando la guitarra no toca sola: la tercera (o
+// la suspensión), la séptima y la tensión que le da nombre. La fundamental y la
+// quinta las puede poner otro, y las tensiones de en medio se sobreentienden. A
+// una tríada solo se le quita la quinta: sin fundamental ya es otra cosa.
+function essential(chord, root) {
+  const keep = new Set(chord.notes.map(Note.chroma));
+  if (keep.size < 3) return keep;
+  const { size } = keep;
+  keep.delete((root + 7) % 12);
+  if (size === 3) return keep;
+  keep.delete(root);
+  const tensions = chord.intervals.filter(i => parseInt(i, 10) > 7);
+  for (const i of tensions.slice(0, -1)) keep.delete((root + Interval.semitones(i)) % 12);
+  return keep;
+}
+
 // Digitaciones tocables de un acorde en una afinación (los seis midis al
 // aire, de 6ª a 1ª; sin ella, la estándar). Ordenadas: fundamental en el bajo
 // antes que quinta, más abajo del mástil antes, y más cuerdas sonando antes.
-export function generateShapes(symbol, tuning = TUNINGS[0].midis, max = Infinity) {
+//
+// Con `loose` la guitarra acompaña a otra voz en vez de sostener el acorde sola:
+// valen tres cuerdas, cualquier nota en el bajo y lo que `essential` deja omitir.
+export function generateShapes(symbol, tuning = TUNINGS[0].midis, max = Infinity, { loose = false } = {}) {
   const chord = Chord.get(symbol);
   if (!chord.tonic || !chord.notes.length) return [];
   const root = Note.chroma(chord.tonic);
@@ -52,11 +90,15 @@ export function generateShapes(symbol, tuning = TUNINGS[0].midis, max = Infinity
   // La quinta justa es la única nota que se puede omitir, y solo cuando hay
   // séptimas o tensiones que defender: una tríada sin quinta ya no es el acorde.
   const fifth = (root + 7) % 12;
-  const required = new Set(chromas);
+  const required = loose ? essential(chord, root) : new Set(chromas);
   if (chromas.size >= 4) required.delete(fifth);
+  const minStrings = loose ? 3 : MIN_STRINGS;
+  // Tres notas distintas como poco, salvo que el acorde no las tenga: con dos, un
+  // Cmaj7 sin fundamental ni quinta sería una quinta suelta.
+  const minPcs = loose && chromas.size >= 4 ? 3 : 1;
   // El bajo: la fundamental, o la quinta si el acorde la tiene —el precio de
   // que en Open G las seis al aire sean el G que da nombre a la afinación—.
-  const bassOk = new Set([root, ...(chromas.has(fifth) ? [fifth] : [])]);
+  const bassOk = loose ? chromas : new Set([root, ...(chromas.has(fifth) ? [fifth] : [])]);
 
   const seen = new Set();
   const out = [];
@@ -76,25 +118,17 @@ export function generateShapes(symbol, tuning = TUNINGS[0].midis, max = Infinity
       if (seen.has(key)) return;
       seen.add(key);
 
-      const sounding = frets
-        .map((f, i) => (f < 0 ? null : { midi: tuning[i] + f, stringIdx: i }))
-        .filter(Boolean);
-      if (sounding.length < MIN_STRINGS) return;
-      const pcs = new Set(sounding.map(s => s.midi % 12));
-      if (![...required].every(c => pcs.has(c))) return;
-      const midis = sounding.map(s => s.midi).sort((a, b) => a - b);
-      if (!bassOk.has(midis[0] % 12)) return;
+      // Primero lo barato, que es lo que descarta casi todo.
+      let strings = 0;
+      for (const f of frets) if (f >= 0) strings++;
+      if (strings < minStrings) return;
+      const pcs = new Set();
+      frets.forEach((f, i) => { if (f >= 0) pcs.add((tuning[i] + f) % 12); });
+      if (pcs.size < minPcs) return;
+      for (const c of required) if (!pcs.has(c)) return;
       if (fingersNeeded(frets) > FINGERS) return;
-
-      const fretted = frets.filter(f => f > 0);
-      const baseFret = !fretted.length || Math.max(...fretted) <= SPAN ? 1 : Math.min(...fretted);
-      const top = sounding.reduce((a, b) => (b.midi > a.midi ? b : a));
-      out.push({
-        symbol,
-        position: { frets: frets.map(f => (f <= 0 ? f : f - baseFret + 1)), baseFret },
-        frets: [...frets], midis, bass: midis[0], pcs,
-        top: top.midi, topString: top.stringIdx, baseFret,
-      });
+      const v = voicingOf(symbol, frets, tuning);
+      if (bassOk.has(v.bass % 12)) out.push(v);
     });
   }
   out.sort((a, b) =>

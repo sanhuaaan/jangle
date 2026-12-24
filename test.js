@@ -17,8 +17,12 @@ import {
 } from "./library.js";
 import {
   KEY as MELODY_KEY, emptyPiece, emptyLine, makeNote, parseNote, parseNotes, placedAt, pitchName, insertNotes, removeNote,
-  moveNote, setPitch, setDuration, shiftNote, timeline, parsePiece, readPiece, writePiece,
+  moveNote, setPitch, setDuration, setChange, shiftNote, timeline, parsePiece, readPiece, writePiece,
 } from "./melody.js";
+import {
+  APPROACHES, DEFAULTS, ALL, rolesOf, fragmentsOf, keyOf, sonority, candidates, proposeFor, pathFor, describe,
+  parseHarmony, readHarmony, writeHarmony,
+} from "./harmonize.js";
 import {
   signature, fingerprint, windows, shardFor, search, song, whereSounds, withoutEdition, score,
 } from "./archived/catalog.js";
@@ -1515,4 +1519,140 @@ test("melodía: el mástil admite varias marcas en la misma cuerda", () => {
   const svg = fretboardSvg([], { marks: [{ string: 5, fret: 0, cls: "placed", tag: "1" }, { string: 5, fret: 3, cls: "ghost" }] });
   assert.equal(svg.match(/class="note"/g).length, 2);
   assert.equal(svg.match(/class="tag"/g).length, 1);
+});
+
+// ── Armonizar una melodía ───────────────────────────────────────────────────
+
+const D_MAJOR = { tonic: 2, mode: "major" };
+const approach = id => ({ ...DEFAULTS, ...APPROACHES.find(a => a.id === id).w });
+const fragmentOf = text => fragmentsOf(lineOf(text))[0];
+const insideD = v => [...v.pcs].every(c => [2, 4, 6, 7, 9, 11, 1].includes(c));
+const average = (list, f) => list.reduce((n, x) => n + f(x), 0) / list.length;
+
+test("armonizar: el papel de cada nota sale de sus vecinas", () => {
+  assert.deepEqual(rolesOf(parseNotes("C4 D4 E4 D4 E4 A4 G4")),
+    ["structural", "passing", "neighbor", "structural", "structural", "appoggiatura", "resolution"]);
+  // Una nota larga entre cortas no es de paso.
+  const long = setDuration(setDuration(setDuration(lineOf("C4 D4 E4"), 0, 1), 1, 2), 2, 1);
+  assert.equal(rolesOf(long.notes)[1], "structural");
+});
+
+test("armonizar: las notas de paso comparten acorde, salvo que se diga otra cosa", () => {
+  const line = lineOf("C4 D4 E4 G4");
+  const groups = l => fragmentsOf(l).map(f => f.notes.map(n => n.name).join(" "));
+  assert.deepEqual(groups(line), ["C4 D4", "E4", "G4"]);
+  assert.deepEqual(groups(setChange(line, 1, true)), ["C4", "D4", "E4", "G4"]);
+  assert.deepEqual(groups(setChange(line, 2, false)), ["C4 D4 E4", "G4"]);
+  assert.equal(fragmentsOf(line, { everyNote: true }).length, 4);
+  // Insertar algo antes no cambia la identidad de lo que ya había.
+  const ids = l => fragmentsOf(l, { everyNote: true }).map(f => f.id);
+  assert.deepEqual(ids(insertNotes(line, parseNotes("B3"), 0)).slice(1), ids(line));
+  assert.equal(new Set(ids(lineOf("C4 C4 C4"))).size, 3);
+});
+
+test("armonizar: sin centro tonal se deduce, y se dice de dónde", () => {
+  const piece = { ...emptyPiece(), melody: lineOf("D4 F#4 A4 C#5 D5") };
+  assert.deepEqual(keyOf(piece), { ...D_MAJOR, source: "melody" });
+  assert.deepEqual(keyOf({ ...piece, key: { tonic: "A", mode: "minor" } }), { tonic: 9, mode: "minor", source: "given" });
+  assert.deepEqual(keyOf({ ...piece, key: { tonic: "D", mode: null } }), { ...D_MAJOR, source: "mode" });
+  assert.equal(keyOf({ ...piece, chords: [{ symbol: "G" }, { symbol: "C" }, { symbol: "D7" }] }).tonic, 7);
+});
+
+test("armonizar: D en la melodía sobre F#-A-C# es Dmaj7 entre los dos", () => {
+  const d = describe("F#m", [-1, -1, 4, 2, 2, -1], fragmentOf("D5"), STANDARD);
+  assert.deepEqual(d.guitar, ["F#", "A", "C#"]);
+  assert.equal(d.joint, "Dmaj7/F#");
+  assert.deepEqual(d.facts.relations.map(r => r.degree), ["3ª mayor", "5ª justa", "7ª mayor"]);
+});
+
+test("armonizar: tonal entiende todas las estructuras del repertorio", () => {
+  assert.equal(ALL.length, 12 * 29);
+  for (const s of ALL) assert.ok(s.chromas.length >= 2 && s.chromas.every(Number.isInteger) && s.chromas[0] === s.root, s.symbol);
+});
+
+test("armonizar: la melodía no tiene que estar en el acorde", () => {
+  for (const id of ["diatonic", "color", "open", "free"]) {
+    const list = proposeFor(fragmentOf("D4"), D_MAJOR, approach(id), STANDARD, {}, 12);
+    assert.ok(list.some(c => !c.structure.chromas.includes(2)), id);
+  }
+  const names = candidates(fragmentOf("D5"), D_MAJOR, approach("diatonic"), STANDARD).map(c => c.structure.symbol);
+  for (const s of ["D", "Bm", "G", "F#m"]) assert.ok(names.includes(s), s);
+  const fsharp = candidates(fragmentOf("D4"), D_MAJOR, approach("diatonic"), STANDARD).find(c => c.structure.symbol === "F#m");
+  assert.ok(fsharp.voicings.some(v => v.pcs.size === 3), "con su C#, que es lo que hace el Dmaj7");
+});
+
+test("armonizar: la sonoridad distingue roce, color y consonancia por la distancia real", () => {
+  const kinds = (melody, midis) => sonority(melody, midis).relations.map(r => r.kind);
+  assert.deepEqual(kinds(64, [63, 65, 51]), ["rub", "rub", "rub"], "semitono y novena menor");
+  assert.deepEqual(kinds(64, [53, 62, 58]), ["color", "color", "color"], "7ª mayor, tono y tritono");
+  assert.deepEqual(kinds(64, [60, 57, 52]), ["consonant", "consonant", "double"]);
+  assert.deepEqual(kinds(79, [42]), ["color"], "a tres octavas ya no roza");
+  assert.equal(sonority(64, [64, 67]).unison, true);
+  assert.equal(sonority(64, [64, 67]).above, 1);
+});
+
+test("armonizar: las propuestas son tocables y distintas entre sí", () => {
+  for (const { midis } of [TUNINGS[0], TUNINGS.find(t => t.id === "dadgad")]) {
+    const list = proposeFor(fragmentOf("D4"), D_MAJOR, approach("color"), midis);
+    assert.equal(list.length, 6);
+    assert.equal(new Set(list.map(c => [...c.voicings[0].pcs].sort().join())).size, 6, "ninguna repite notas");
+    assert.ok(new Set(list.map(c => c.structure.root)).size >= 3, "ni son todas de la misma fundamental");
+    for (const c of list) for (const v of c.voicings) {
+      assert.ok(v.midis.length >= 3);
+      for (const m of v.midis) assert.ok(c.structure.chromas.includes(m % 12), `${c.structure.symbol} ${v.frets}`);
+      const fretted = v.frets.filter(f => f > 0);
+      assert.ok(!fretted.length || Math.max(...fretted) - Math.min(...fretted) < 4);
+    }
+  }
+});
+
+test("armonizar: cada mando mueve lo que dice", () => {
+  const f = fragmentOf("D4");
+  const first = opt => proposeFor(f, D_MAJOR, { ...approach("diatonic"), ...opt }, STANDARD);
+  assert.ok(first({ freedom: 0 }).every(c => insideD(c.voicings[0])), "sin libertad, todo del tono");
+  assert.ok(first({ freedom: 1 }).filter(c => !insideD(c.voicings[0])).length >= 4, "con libertad, sale");
+  const color = opt => average(first(opt), c => c.structure.color);
+  assert.ok(color({ tension: 0.9 }) > color({ tension: 0 }) + 1);
+  const open = opt => average(first(opt), c => c.voicings[0].open);
+  assert.ok(open({ ring: 1 }) > open({ ring: 0 }) + 1);
+  const size = opt => average(first(opt), c => c.voicings[0].midis.length);
+  assert.ok(size({ density: 6 }) > size({ density: 3 }) + 1);
+  const height = opt => average(first(opt), c => c.voicings[0].mean);
+  assert.ok(height({ register: "high" }) > height({ register: "low" }) + 8);
+});
+
+test("armonizar: el vecino elegido cuenta", () => {
+  const f = fragmentOf("A4");
+  const alone = proposeFor(f, D_MAJOR, DEFAULTS, STANDARD)[0];
+  const prev = alone.voicings[0];
+  assert.notEqual(proposeFor(f, D_MAJOR, DEFAULTS, STANDARD, { prev })[0].structure.symbol, alone.structure.symbol, "no repite el de al lado");
+});
+
+test("armonizar: los recorridos cubren la melodía y no son el mismo", () => {
+  const fragments = fragmentsOf(lineOf("D4 F#4 A4 C#5 B4 A4"));
+  const paths = APPROACHES.map(a => pathFor(fragments, D_MAJOR, approach(a.id), STANDARD));
+  for (const path of paths) {
+    assert.equal(path.length, fragments.length);
+    path.slice(1).forEach((v, i) => assert.ok(v.symbol !== path[i].symbol || path.length > 2));
+  }
+  assert.equal(new Set(paths.map(path => path.map(v => v.symbol).join())).size, APPROACHES.length);
+  assert.deepEqual(pathFor([], D_MAJOR, DEFAULTS, STANDARD), []);
+});
+
+test("armonizar: retocado a mano se llama como lo que suena", () => {
+  const d = describe(null, [-1, 3, 2, 0, 1, 0], fragmentOf("D5"), STANDARD);
+  assert.equal(d.symbol, "C");
+  assert.equal(d.joint, "Cadd9");
+  assert.equal(describe(null, [-1, -1, -1, -1, -1, -1], fragmentOf("D5"), STANDARD), null);
+  assert.equal(spell(new Set([0, 4, 7, 8])), "(b6)", "G(b6) y no Gb6");
+});
+
+test("armonizar: lo elegido se guarda aparte y se lee con cuidado", () => {
+  const box = new Map();
+  const storage = { getItem: k => box.get(k) ?? null, setItem: (k, v) => box.set(k, v) };
+  const harmony = { opt: { ...DEFAULTS, freedom: 0.3 }, choices: { "62#1": { symbol: "Bm7", frets: [-1, 2, 0, 2, 0, -1], tuning: STANDARD } } };
+  writeHarmony(harmony, storage);
+  assert.deepEqual(readHarmony(storage), harmony);
+  assert.deepEqual(parseHarmony('{"opt":{"freedom":9,"register":"x"},"choices":{"a":{"frets":[1]}}}'), { opt: DEFAULTS, choices: {} });
+  assert.deepEqual(readHarmony({ getItem: () => "{roto" }), { opt: DEFAULTS, choices: {} });
 });

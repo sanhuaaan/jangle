@@ -265,8 +265,7 @@ que ya conoces.
 ## Melodía: partir de una voz
 
 El resto de Jangle parte de los acordes; esta pestaña, del otro extremo: **una melodía nota a nota**,
-la que canta alguien, la de un saxo o la que tocas tú. De momento se escribe, se retoca y se ve; armonizarla
-vendrá después.
+la que canta alguien, la de un saxo o la que tocas tú. Se escribe, se retoca y, debajo, se armoniza.
 
 Las notas entran por dos sitios: pulsando en el mástil de la pestaña, que las añade al final, o escribiéndolas
 con su octava (`D4 F#4 A4 C5`). La octava es la que suena: la 6ª al aire es `E2` y la 1ª, `E4`. La
@@ -283,8 +282,32 @@ ella, y una que no cabe en la guitarra se queda solo en la secuencia.
 
 El modelo está en `melody.js`. Una pieza guarda lo que viene dado de fuera, `{ melody, bass, key, chords }`:
 melodía y bajo son **dos voces externas** del mismo tipo, y tonalidad y acordes son contexto opcional. Las voces
-de guitarra que se construyan entre las dos no van dentro: serán el resultado de leer una pieza, y habrá
-muchos posibles. Nada supone que la melodía esté en los acordes.
+de guitarra que se construyan entre las dos no van dentro: son una lectura de la pieza, y hay muchas
+posibles. Nada supone que la melodía esté en los acordes.
+
+### Armonizar
+
+La melodía es una voz fija y **no hace falta que esté en el acorde**. Cada propuesta dice dos nombres: lo que toca
+la guitarra y lo que suena al juntarlas. Un `F#m` debajo de un `D` es un `Dmaj7` entre los dos.
+
+1. **La línea se parte en fragmentos.** Las notas de paso y las bordaduras se quedan con el acorde anterior; las
+   de apoyo, los saltos y las apoyaturas traen uno nuevo. Se puede juntar y separar a mano, o pedir un acorde por nota.
+2. **Para cada fragmento se puntúan las 12 fundamentales por 29 estructuras** (tríadas, quintas, sus, sextas,
+   séptimas, 9ª, 11ª, 13ª) según el centro tonal y los mandos, y las 60 más prometedoras se llevan al mástil con el generador
+   de Afinaciones, en un modo suelto: tres cuerdas bastan, cualquier nota puede ir en el bajo y la fundamental o la
+   quinta se pueden dejar a otro.
+3. **Se escuchan los intervalos de verdad**, en semitonos y no en nombres: semitono y novena menor *rozan*; tono,
+   séptimas, novena y tritono dan *color*; lo demás es consonante o dobla la melodía. Cuentan también el barro en los graves, los
+   racimos y las notas que tapan a la voz. Todo son costes y nada se prohíbe.
+4. **Salen seis, elegidas por distintas** y no por baratas: parecerse a otra ya enseñada cuesta. No llevan nota ni
+   puesto. Si un fragmento de al lado ya tiene acorde, se tiene en cuenta.
+
+Los cuatro enfoques —diatónica, color, abierta y libre— son posiciones de tres mandos (del tono hacia fuera, de llana a tensa, de
+cerrada a abierta), no cuatro motores. Densidad y registro van aparte. Más abajo, **la melodía entera** sale armonizada
+una vez con cada enfoque, con su mapa de voces.
+
+El acorde elegido se ve en un mástil y se retoca pulsando trastes; entonces pasa a llamarse como lo que suena. Lo
+elegido se guarda en este navegador, aparte de la melodía, y solo vale en la afinación en la que se eligió.
 
 ## Mapa de voces: qué se queda y qué se mueve
 

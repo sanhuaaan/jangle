@@ -1,7 +1,7 @@
 import { parseProgression, suggest, detectKey, transposeSymbol, intervalTo, rootOf, KINDS } from "./rules.js";
 import { KEYS, NOTES, noteName } from "./notes.js";
 import { capoSuggestions, capoArrangements, shapeSymbol, RESONANT, colorCapo } from "./capo.js";
-import { identify, degreeShort } from "./identify.js";
+import { identify, degreeShort, degreeName } from "./identify.js";
 import { PRESETS } from "./reharm.js";
 import { propose, MINORS, readChord } from "./progressions.js";
 import { searchSongs, fetchSong, suggestions } from "./song.js";
@@ -14,8 +14,12 @@ import { voiceLines, drones } from "./continuity.js";
 import { tuningArrangements } from "./generate.js";
 import {
   emptyPiece, readPiece, writePiece, makeNote, parseNote, parseNotes, placedAt, timeline,
-  insertNotes, removeNote, moveNote, setPitch, setDuration, shiftNote,
+  insertNotes, removeNote, moveNote, setPitch, setDuration, setChange, shiftNote,
 } from "./melody.js";
+import {
+  APPROACHES, REGISTERS, ROLES, keyOf, fragmentsOf, proposeFor, pathFor, describe, readHarmony, writeHarmony,
+} from "./harmonize.js";
+import { voicingOf } from "./generate.js";
 
 // Crear un nodo con sus propiedades de una vez: es el gesto más repetido del
 // fichero y en su forma larga no cabe de un vistazo.
@@ -250,7 +254,7 @@ function capoCard(a) {
     if (a.steps.some(s => s.changed)) {
       li.append(" ", useButton("usar estos acordes", `Poner ${symbols.join(" ")} en la progresión`, () => useProgression(symbols)));
     }
-    li.append(chartOf(a.steps, { capo: a.capo, line: LINES.has(a.preset.id) }), continuityDetails(a.steps, symbols, TUNINGS[0].midis, a.capo));
+    li.append(chartOf(a.steps, { capo: a.capo, under: LINES.has(a.preset.id) ? s => s.topNote : openText }), continuityDetails(a.steps, symbols, TUNINGS[0].midis, a.capo));
     // Con una intención de línea, la línea es la respuesta: se dice debajo,
     // contada en movimientos.
     if (LINES.has(a.preset.id)) {
@@ -380,11 +384,12 @@ function markFrets(span, frets, capo = 0, midis = TUNINGS[0].midis) {
   return span;
 }
 
-// La fila de diagramas de un arreglo, de Cejilla o de Afinaciones. Los trastes
+// La fila de diagramas de un arreglo, venga de la pestaña que venga. Los trastes
 // son relativos a la cejilla, que es como se toca; al pulsar, el analizador se
 // pone en ese setup (afinación y cejilla) y los trastes suenan a lo que dice la
 // tarjeta.
-function chartOf(steps, { capo = 0, midis, line = false }) {
+const openText = s => (s.open ? `${s.open} al aire` : "sin cuerdas al aire");
+function chartOf(steps, { capo = 0, midis, under = openText }) {
   const chart = el("div", { className: "chart" });
   for (const s of steps) {
     const step = el("div", { className: s.changed ? "step changed" : "step" });
@@ -396,7 +401,7 @@ function chartOf(steps, { capo = 0, midis, line = false }) {
     // cuando se persigue una línea, las cuerdas al aire en lo demás.
     step.append(name, svg, el("span", {
       className: "top",
-      textContent: line ? s.topNote : s.open ? `${s.open} al aire` : "sin cuerdas al aire",
+      textContent: under(s),
     }));
     chart.append(step);
   }
@@ -927,6 +932,7 @@ function renderMelody() {
   melodyChords.value = piece.chords?.map(c => c.symbol).join(" ") ?? "";
   melodyBass.value = piece.bass?.notes.map(n => n.name).join(" ") ?? "";
   renderMelodyBoard();
+  renderHarmony();
 }
 
 // Llena, la posición elegida. A trazos, una nota escrita sin decir dónde: se
@@ -935,6 +941,7 @@ function renderMelody() {
 function renderMelodyBoard() {
   const { notes } = piece.melody;
   const { midis } = tuning;
+  if (harmonyTuning !== midis.join()) renderHarmony(); // otras cuerdas, otras digitaciones
   const marks = new Map();
   notes.forEach((n, i) => {
     const placed = placedAt(n, midis);
@@ -1057,6 +1064,273 @@ melodyBass.addEventListener("change", () => typed(() => {
   const notes = parseNotes(melodyBass.value);
   setPiece({ ...piece, bass: notes.length ? { notes } : null });
 }));
+
+// ── Armonizar: qué puede tocar la guitarra con esa voz ──────────────────────
+// Las propuestas, sus costes y cómo se nombran salen de harmonize.js. Se trabaja
+// un fragmento cada vez, para comparar unas pocas posibilidades y no recorrer una
+// lista; debajo van recorridos enteros, uno por enfoque.
+
+const harmonyBox = document.querySelector("#harmony");
+const harmonyKey = document.querySelector("#harmony-key");
+const harmonyApproaches = document.querySelector("#harmony-approaches");
+const harmonyWhy = document.querySelector("#harmony-why");
+const harmonyFragments = document.querySelector("#harmony-fragments");
+const harmonyDetail = document.querySelector("#harmony-detail");
+const harmonyProposals = document.querySelector("#harmony-proposals");
+const harmonyMore = document.querySelector("#harmony-more");
+const harmonyChosen = document.querySelector("#harmony-chosen");
+const harmonyBoard = document.querySelector("#harmony-board");
+const harmonyFacts = document.querySelector("#harmony-facts");
+const harmonyPaths = document.querySelector("#harmony-paths");
+const harmonyKnobs = document.querySelector("#harmony-knobs");
+const melodyTab = document.querySelector("#tab-melody");
+harmonyKnobs.querySelector('[name="register"]').append(...REGISTERS.map(r => el("option", { value: r.id, textContent: r.name })));
+
+const harmony = readHarmony();
+let harmonySel = 0; // fragmento abierto
+let harmonyShown = 6; // cuántas propuestas se enseñan
+let harmonyTuning = null; // afinación de lo pintado
+let harmonyRun = 0; // para abandonar un cálculo cuando llega otro
+
+const saveHarmony = () => {
+  try { writeHarmony(harmony); } catch (err) { melodyStatus.textContent = err.message; }
+};
+// Lo elegido para un fragmento, si es de esta afinación: en otra suena otra cosa.
+const chosenFor = f => {
+  const c = harmony.choices[f.id];
+  return c && c.tuning.join() === tuning.midis.join() ? c : null;
+};
+const choose = (f, symbol, frets) => {
+  harmony.choices[f.id] = { symbol, frets: [...frets], tuning: [...tuning.midis] };
+};
+const approachOf = opt => APPROACHES.find(a => Object.entries(a.w).every(([k, v]) => opt[k] === v));
+
+const KEY_SOURCES = {
+  given: "",
+  mode: " No has dicho el modo: es el que mejor va con las notas.",
+  chords: " Lo deduzco de los acordes del contexto; si es otro, dilo ahí.",
+  melody: " Lo deduzco de las notas; si es otro, dilo en el contexto armónico.",
+};
+
+// Todo se recalcula de una vez. Con la pestaña cerrada no se gasta nada: al abrirla
+// se pinta (harmonyTuning a null hace de «pendiente»).
+function renderHarmony() {
+  const run = ++harmonyRun;
+  const { notes } = piece.melody;
+  harmonyBox.hidden = !notes.length;
+  if (!notes.length || !melodyTab.checked) { harmonyTuning = melodyTab.checked ? tuning.midis.join() : null; return; }
+  harmonyTuning = tuning.midis.join();
+  const { opt } = harmony;
+  const key = keyOf(piece);
+  const fragments = fragmentsOf(piece.melody, opt);
+  harmonySel = Math.min(harmonySel, fragments.length - 1);
+
+  harmonyKey.textContent = `Alrededor de ${KEYS[key.tonic]} ${key.mode === "major" ? "mayor" : "menor"}.${KEY_SOURCES[key.source]}`;
+  const approach = approachOf(opt);
+  harmonyApproaches.replaceChildren(...APPROACHES.map(a => {
+    const b = el("button", { type: "button", textContent: a.name });
+    b.setAttribute("aria-pressed", a === approach);
+    b.addEventListener("click", () => { Object.assign(opt, a.w); harmonyChanged(); });
+    return b;
+  }));
+  harmonyWhy.textContent = approach?.why ?? "A tu manera, con los mandos de abajo.";
+  for (const c of harmonyKnobs.elements) {
+    if (c.type === "range") c.value = opt[c.name] * 100;
+    else if (c.type === "checkbox") c.checked = opt[c.name];
+    else if (c.name) c.value = opt[c.name];
+  }
+
+  harmonyFragments.replaceChildren(...fragments.map((f, i) => {
+    const c = chosenFor(f);
+    const d = c && describe(c.symbol, c.frets, f, tuning.midis);
+    const b = el("button", { type: "button" });
+    b.setAttribute("aria-pressed", i === harmonySel);
+    b.append(el("strong", { textContent: f.notes.map(n => n.name).join(" ") }));
+    if (d) {
+      const svg = el("span", { innerHTML: compactSvg(d) });
+      b.append(svg, el("span", { textContent: d.symbol }), el("small", { textContent: `suena ${d.joint}` }));
+    } else b.append(el("small", { textContent: "sin acorde" }));
+    b.addEventListener("click", () => { harmonySel = i; harmonyShown = 6; renderHarmony(); harmonyFragments.children[i]?.focus(); });
+    return b;
+  }));
+
+  renderFragment(fragments, key);
+
+  // Los recorridos tardan más: se pintan de uno en uno, cediendo el hilo.
+  harmonyPaths.replaceChildren(p("why", "Buscando recorridos…"));
+  const plans = [...APPROACHES.map(a => ({ name: a.name, opt: { ...opt, ...a.w } })), ...(approach ? [] : [{ name: "Con tus mandos", opt }])];
+  const cards = [];
+  const next = () => {
+    if (run !== harmonyRun) return;
+    const plan = plans[cards.length];
+    if (!plan) return;
+    cards.push(pathCard(plan.name, fragments, pathFor(fragments, key, plan.opt, tuning.midis)));
+    harmonyPaths.replaceChildren(...cards);
+    setTimeout(next, 0);
+  };
+  setTimeout(next, 0);
+}
+
+// El diagrama pequeño dibuja cuatro trastes; una forma retocada a mano puede
+// abrirse más, y entonces mejor sin él que con notas fuera.
+const compactSvg = d => (Math.max(...d.position.frets) > 4 ? "" : shapeSvg(d.position));
+
+function harmonyChanged() {
+  saveHarmony();
+  harmonyShown = 6;
+  renderHarmony();
+}
+
+function renderFragment(fragments, key) {
+  const f = fragments[harmonySel];
+  const midis = tuning.midis;
+  const tonic = noteName(key.tonic);
+  harmonyDetail.replaceChildren(el("p", {
+    className: "why",
+    textContent: f.notes.map(n => `${n.name}: ${n.midi % 12 === key.tonic ? "el centro" : `${degreeName(tonic, noteName(n.midi))} del centro`}, ${ROLES[n.role]}`).join(" · "),
+  }));
+  // Dónde cambia el acorde lo propone la línea, pero lo decide quien la escribe.
+  const cuts = el("p", { className: "cuts" });
+  const cut = (text, i, change) => {
+    const b = el("button", { type: "button", className: "apply", textContent: text });
+    b.addEventListener("click", () => setMelody(setChange(piece.melody, i, change)));
+    cuts.append(b);
+  };
+  if (harmonySel) cut("juntar con el anterior", f.start, false);
+  for (const n of f.notes.slice(1)) cut(`acorde nuevo en ${n.name}`, n.index, true);
+  if (cuts.children.length) harmonyDetail.append(cuts);
+
+  const voicingAt = i => {
+    const c = fragments[i] && chosenFor(fragments[i]);
+    return c && voicingOf(c.symbol, c.frets, midis);
+  };
+  const around = { prev: voicingAt(harmonySel - 1), next: voicingAt(harmonySel + 1) };
+  const list = proposeFor(f, key, harmony.opt, midis, around, harmonyShown);
+  harmonyProposals.replaceChildren(...list.map(c => proposalCard(c, f)));
+  harmonyMore.hidden = harmonyShown > 6 || list.length < harmonyShown;
+
+  const chosen = chosenFor(f);
+  harmonyChosen.hidden = !chosen;
+  if (!chosen) return;
+  const d = describe(chosen.symbol, chosen.frets, f, midis);
+  const voice = positionsOf(f.main.midi, midis).find(at => chosen.frets[at.string] !== at.fret);
+  const labels = [];
+  chosen.frets.forEach((fret, s) => { if (fret >= 0) labels[s] = degreeShort(noteName(f.main.midi), noteName(midis[s] + fret)); });
+  harmonyBoard.innerHTML = fretboardSvg(chosen.frets, {
+    tuning: midis, labels, marks: voice ? [{ ...voice, cls: "voice" }] : [],
+  });
+  harmonyFacts.replaceChildren(...(d ? factsOf(d, f) : []));
+}
+
+// Qué es cada nota de la guitarra vista desde la melodía, y lo que conviene saber
+// antes de tocarlo. Son hechos, no una nota: un roce puede ser lo que buscas.
+function factsOf(d, f) {
+  const rel = el("p", { className: "relations" });
+  const seen = new Set();
+  for (const r of d.facts.relations) {
+    if (seen.has(r.note + r.kind)) continue;
+    seen.add(r.note + r.kind);
+    rel.append(el("span", { className: r.kind, textContent: `${r.note} ${r.degree}`, title: `${r.note} respecto a ${f.main.name}, la melodía` }), " ");
+  }
+  const melodyNote = noteName(f.main.midi);
+  const lost = d.missing.filter(n => n !== melodyNote);
+  const rubs = [...new Set(d.facts.relations.filter(r => r.kind === "rub").map(r => r.note))];
+  const facts = [
+    d.missing.includes(melodyNote) && `${melodyNote} lo pone la melodía`,
+    lost.length && `sin ${lost.join(" ni ")}`,
+    d.inversion && `${d.inversion} en el bajo`,
+    rubs.length && `${rubs.join(" y ")} roza con ${f.main.name}`,
+    ...new Set(d.passingRubs.map(r => `${r.note} roza al pasar por ${r.melody}`)),
+    d.facts.unison && "una cuerda da la misma altura que la melodía",
+    d.facts.above && `${plural(d.facts.above, "nota", "notas")} por encima de la melodía`,
+  ].filter(Boolean);
+  const out = [rel];
+  if (facts.length) out.push(p("why", `${facts.join(" · ")}.`));
+  return out;
+}
+
+const jointText = (d, f) => `con ${f.main.name} suena ${d.joint}`;
+
+function proposalCard(c, f) {
+  const li = el("li");
+  let k = 0;
+  const draw = () => {
+    const v = c.voicings[k];
+    const d = describe(v.symbol, v.frets, f, tuning.midis);
+    const name = markFrets(el("span", { className: "chord", textContent: d.symbol }), v.frets, 0, tuning.midis);
+    name.dataset.root = noteName(c.structure.root);
+    const head = el("p", { className: "head" });
+    head.append(name, " ", el("small", { textContent: jointText(d, f) }));
+    const body = el("div", { className: "body" });
+    const text = el("div");
+    text.append(...factsOf(d, f));
+    body.append(el("span", { className: "shape", innerHTML: shapeSvg(v.position) }), text);
+    const actions = el("p", { className: "cuts" });
+    const use = el("button", { type: "button", className: "apply", textContent: "elegir", title: `Poner ${d.symbol} con ${f.notes.map(n => n.name).join(" ")}` });
+    use.addEventListener("click", () => { choose(f, v.symbol, v.frets); harmonyPicked(); });
+    actions.append(use);
+    if (c.voicings.length > 1) {
+      const other = el("button", { type: "button", className: "apply", textContent: `otra digitación (${k + 1} de ${c.voicings.length})` });
+      other.addEventListener("click", () => { k = (k + 1) % c.voicings.length; draw(); li.querySelector(".cuts button:last-child").focus(); });
+      actions.append(other);
+    }
+    li.replaceChildren(head, body, actions);
+  };
+  draw();
+  return li;
+}
+
+function harmonyPicked() {
+  saveHarmony();
+  renderHarmony();
+}
+
+function pathCard(name, fragments, path) {
+  const li = el("li");
+  li.append(el("strong", { textContent: name }));
+  if (path.length !== fragments.length) {
+    li.append(p("why", "No sale ninguno en esta afinación."));
+    return li;
+  }
+  const use = el("button", { type: "button", className: "apply", textContent: "elegir este recorrido", title: "Poner estos acordes en todos los fragmentos" });
+  use.addEventListener("click", () => {
+    fragments.forEach((f, i) => choose(f, path[i].symbol, path[i].frets));
+    harmonyPicked();
+  });
+  const steps = path.map((v, i) => ({ ...v, sounding: v.symbol, joint: describe(v.symbol, v.frets, fragments[i], tuning.midis).joint, melody: fragments[i].notes.map(n => n.name).join(" ") }));
+  li.append(" ", use,
+    chartOf(steps, { midis: tuning.midis, under: s => `${s.melody} → ${s.joint}` }),
+    continuityDetails(steps, steps.map(s => s.symbol), tuning.midis));
+  return li;
+}
+
+melodyTab.addEventListener("change", renderHarmony);
+harmonyKnobs.addEventListener("submit", e => e.preventDefault());
+harmonyKnobs.addEventListener("change", e => {
+  const c = e.target;
+  harmony.opt[c.name] = c.type === "range" ? c.value / 100 : c.type === "checkbox" ? c.checked : c.name === "density" ? Number(c.value) : c.value;
+  harmonyChanged();
+});
+harmonyMore.addEventListener("click", () => { harmonyShown = 12; renderHarmony(); });
+
+// Retocar lo elegido: mismo gesto que en el identificador. Deja de llamarse como
+// la propuesta y pasa a llamarse como lo que suena.
+harmonyBoard.addEventListener("click", e => {
+  const cell = e.target.closest("[data-string]");
+  const f = fragmentsOf(piece.melody, harmony.opt)[harmonySel];
+  const c = f && chosenFor(f);
+  if (!cell || !c) return;
+  const s = Number(cell.dataset.string), fret = Number(cell.dataset.fret);
+  const frets = c.frets.with(s, c.frets[s] === fret ? -1 : fret);
+  if (frets.every(x => x < 0)) delete harmony.choices[f.id];
+  else choose(f, null, frets);
+  harmonyPicked();
+});
+document.querySelector("#harmony-drop").addEventListener("click", () => {
+  const f = fragmentsOf(piece.melody, harmony.opt)[harmonySel];
+  if (f) delete harmony.choices[f.id];
+  harmonyPicked();
+});
 
 // ── Pestaña "Canción": título e intérprete → progresiones por partes ────────
 

@@ -120,8 +120,9 @@ export const commonBetween = (a, b) => {
 
 // Lo que cuesta encadenar dos digitaciones según el preset. Cada factor mide
 // una cosa y el peso dice cuánto importa; lo que pesa cero ni se calcula.
-// Lo pagan todas las búsquedas: la de reharmonize y la de bestChain.
-function linkCost(prev, next, preset) {
+// Lo pagan todas las búsquedas —la de reharmonize y la de bestChain— y también
+// Armonizar, para juzgar una propuesta por lo bien que va con sus vecinas.
+export function linkCost(prev, next, preset) {
   const w = preset.w;
   let cost = (w.hand ?? 0) * Math.abs(next.baseFret - prev.baseFret); // saltos de mano por el mástil
   if (w.topMove) {
@@ -146,6 +147,7 @@ function linkCost(prev, next, preset) {
   if (w.still) cost -= w.still * stillBetween(prev, next);
   if (w.stillOpen) cost -= w.stillOpen * stillOpenBetween(prev, next);
   if (w.common) cost -= w.common * commonBetween(prev, next);
+  if (w.repeat && prev.symbol === next.symbol) cost += w.repeat;
   return cost;
 }
 

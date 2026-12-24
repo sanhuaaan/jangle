@@ -435,6 +435,46 @@
     #melody-key { font-size: 0.85rem; padding: 0.25rem 0.5rem; background: var(--panel); color: var(--text); border: var(--line) solid var(--border); }
     #melody-status { color: var(--error); }
     #melody-status:empty { display: none; }
+    /* Armonizar: los mandos, los fragmentos en fila y las propuestas en rejilla. */
+    #harmony { margin-top: 1.5rem; padding-top: 1rem; border-top: var(--line) solid var(--separator); }
+    #harmony h2, #harmony h3 {
+      font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.09em; color: var(--accent-soft); margin: 0 0 0.4rem;
+    }
+    #harmony h3 { margin-top: 1.4rem; }
+    #harmony .intent { margin-top: 0.7rem; }
+    #harmony #harmony-knobs { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.1rem; max-width: none; margin: 0.7rem 0 0; font-size: 0.85rem; color: var(--muted); }
+    #harmony-knobs input[type="range"] { flex: none; width: 6rem; padding: 0; border: none; background: none; accent-color: var(--accent); vertical-align: middle; margin: 0 0.2rem; }
+    #harmony-knobs input[type="checkbox"] { flex: none; accent-color: var(--accent); vertical-align: middle; margin: 0 0.2rem 0 0; }
+    #harmony-knobs select { font-size: 0.85rem; padding: 0.15rem 0.4rem; border-radius: var(--radius); background: var(--panel); color: var(--text); border: var(--line) solid var(--border); }
+    #harmony-fragments { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.35rem; }
+    #harmony-fragments button {
+      display: flex; flex-direction: column; align-items: center; gap: 0.1rem; min-width: 4.5rem; padding: 0.35rem 0.5rem;
+      font-size: 0.85rem; background: var(--panel); color: var(--text); border: var(--line) solid var(--border);
+    }
+    #harmony-fragments button:hover { background: var(--panel-high); border-color: var(--accent); }
+    #harmony-fragments button[aria-pressed="true"] { border-color: var(--green); background: #22302a; }
+    #harmony-fragments strong { font-weight: 600; color: var(--accent-soft); }
+    #harmony-fragments small { color: var(--muted); }
+    #harmony-fragments svg { width: 2.8rem; height: auto; color: #c8c8d8; display: block; }
+    #harmony-detail { margin-top: 0.5rem; }
+    #harmony .cuts { margin: 0.35rem 0 0; }
+    #harmony .cuts button:first-child, #harmony-more { margin-left: 0; }
+    #harmony-chosen { max-width: 43rem; margin: 0.5rem 0 1rem; }
+    #harmony-chosen[hidden], #harmony-more[hidden] { display: none; }
+    .board .voice .note circle { fill: var(--panel); stroke: var(--green); stroke-width: 1.5; stroke-dasharray: 2.5 2; }
+    .board .voice .note text { fill: #6fc79c; }
+    #harmony-proposals { list-style: none; padding: 0; margin: 0.7rem 0 0.5rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); gap: 0.6rem; }
+    #harmony-proposals > li { border: var(--line) solid var(--border); border-radius: var(--radius); padding: 0.6rem 0.8rem; }
+    #harmony-proposals .head { margin: 0; font-weight: 600; }
+    #harmony-proposals .head small { font-weight: normal; }
+    #harmony-proposals .body { display: flex; gap: 0.7rem; margin-top: 0.3rem; }
+    #harmony-proposals .shape svg { width: 3.6rem; height: auto; color: #c8c8d8; display: block; }
+    #harmony .relations { margin: 0; font-size: 0.85rem; display: flex; flex-wrap: wrap; gap: 0.1rem 0.7rem; }
+    #harmony .relations .color { color: var(--accent-soft); }
+    #harmony .relations .rub { color: #d98c6b; }
+    #harmony .relations .double { color: var(--muted); }
+    #harmony-paths { list-style: none; padding: 0; margin: 0; }
+    #harmony-paths > li { padding: 0.6rem 0; border-bottom: var(--line) solid var(--separator); }
     /* Cuatro pestañas no caben a tamaño normal en un móvil. */
     @media (max-width: 30rem) { .tabs label { padding: 0.4rem 0.45rem; font-size: 0.85rem; } }
     .line { font-family: ui-monospace, monospace; font-size: 0.85rem; color: var(--accent-soft); margin: 0.2rem 0 0; }
@@ -663,7 +703,8 @@
     </p>
     <details id="melody-context">
       <summary>Contexto armónico (opcional)</summary>
-      <p class="why">Se guarda con la melodía. De momento no se analiza: es el punto de partida para armonizarla.</p>
+      <p class="why">El centro tonal orienta las armonizaciones; si no lo dices, se deduce de los acordes o de las notas. El bajo
+        se guarda, pero todavía no se tiene en cuenta.</p>
       <label for="melody-key">Centro tonal</label>
       <select id="melody-key"></select>
       <label for="melody-chords">Acordes</label>
@@ -674,6 +715,37 @@
       <label for="melody-bass">Línea de bajo, de otra voz</label>
       <div class="field"><input id="melody-bass" placeholder="Ej.: D2 B1 G1 A1" autocomplete="off"></div>
     </details>
+    <section id="harmony" hidden>
+      <h2>Armonizar</h2>
+      <p class="why">Qué puede tocar la guitarra con esa voz. La melodía no hace falta que esté en el acorde: cada
+        propuesta dice qué toca la guitarra y qué suena al juntarlas.</p>
+      <p id="harmony-key" class="why"></p>
+      <div class="intent">
+        <div id="harmony-approaches" class="choices"></div>
+        <p id="harmony-why" class="why"></p>
+      </div>
+      <form id="harmony-knobs">
+        <label>en el tono <input type="range" name="freedom" min="0" max="100" step="5"> fuera</label>
+        <label>llana <input type="range" name="tension" min="0" max="100" step="5"> con tensiones</label>
+        <label>cerrada <input type="range" name="ring" min="0" max="100" step="5"> abierta</label>
+        <label><select name="density"><option>3</option><option>4</option><option>5</option><option>6</option></select> notas</label>
+        <label>registro <select name="register"></select></label>
+        <label title="Si no, las notas de paso se quedan con el acorde anterior"><input type="checkbox" name="everyNote"> un acorde por nota</label>
+      </form>
+      <h3>Fragmento a fragmento</h3>
+      <div id="harmony-fragments"></div>
+      <div id="harmony-detail"></div>
+      <div id="harmony-chosen" hidden>
+        <div id="harmony-board" class="board"></div>
+        <div id="harmony-facts"></div>
+        <p class="why">Pulsa trastes para retocarlo. A trazos, la melodía; a la derecha, qué es cada cuerda respecto a ella.
+          <button type="button" id="harmony-drop" class="apply">quitar el acorde</button></p>
+      </div>
+      <ul id="harmony-proposals"></ul>
+      <button type="button" id="harmony-more" class="apply">ver otras seis</button>
+      <h3>La melodía entera, de varias maneras</h3>
+      <ul id="harmony-paths"></ul>
+    </section>
   </section>
   </main>
   <script type="module" src="./app.js"></script>
