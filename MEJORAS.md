@@ -472,3 +472,12 @@ es lo que viene puesto, cambian en 4 de 24.
 desfases ni dónde partir una nota larga, eso se hace a mano; la conducción mide cada voz contra la nota principal del fragmento; un solo compás por pieza, sin tresillos ni anacrusa;
 los acordes se tocan de una vez, sin arpegio ni rasgueo; el timbre es de sintetizador; no hay exportación MIDI; y los nombres de nota siguen saliendo
 de `NOTES` (`Abm7b5` en La mayor, donde debería ser `G#m7b5`).
+
+### Fase 5, el arreglo entero — hecha (2026-12-24)
+
+`arrange.js` (instantes, enlaces, cruces, tensiones, comparación y dibujo) y la sección «El arreglo» de app.js, que sustituye a «En el tiempo». Con 144 notas (319 dibujadas), elegir
+tarda unos 10 ms y retocar una nota, entre 0,1 y 0,2 s; antes, solo los recorridos eran más de un segundo cada uno.
+
+**Lo que queda abierto:** las notas no se arrastran, se mueven con botones o con el teclado; el tramo se elige por acordes enteros; las líneas de la guitarra
+necesitan acorde en todos los fragmentos; una voz de guitarra cambia de duración solo por su desfase o partiendo el acorde, porque su ritmo es el de la armonía; se comparan dos versiones a la vez, y las guardadas solo valen para una
+melodía con los mismos fragmentos y la misma afinación; en melodías de más de 24 fragmentos, «Otras maneras de conducirla» espera a que se llegue a ella y entonces sí tarda.

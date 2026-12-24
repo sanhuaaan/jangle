@@ -13,20 +13,23 @@ import { findShape, shapeSvg, fretboardSvg, openString, absoluteFrets, playableP
 import { voiceLines, drones } from "./continuity.js";
 import { tuningArrangements } from "./generate.js";
 import {
-  emptyPiece, readPiece, writePiece, makeNote, parseNote, parseNotes, lineText, placedAt, setRest, fillDurations, toggleSplit,
+  emptyPiece, readPiece, writePiece, makeNote, parseNote, parseNotes, lineText, placedAt, setRest, fillDurations, toggleSplit, slideNote,
   insertNotes, removeNote, moveNote, setPitch, setDuration, setChange, shiftNote, pitchName,
 } from "./melody.js";
 import { FIGURES, METERS, figureCode, figureName, meterOf, meterText, pulseOf, rhythmOf, timeline, whereText } from "./time.js";
-import { GROUPS, scoreOf, happenings, shiftTrouble, gridSvg } from "./score.js";
+import { GROUPS, scoreOf, happenings, shiftTrouble } from "./score.js";
+import {
+  gridSvg, overlaySvg, fitPx, tracksOf, linksOf, noteAt, stepAt, cellAt, momentAt, tensionsAt, tensionText, chordAt, diffOf, motionsOf, intervalName, MOTION_MARKS,
+} from "./arrange.js";
 import { createPlayer } from "./sound.js";
 import {
   APPROACHES, REGISTERS, ROLES, keyOf, fragmentsOf, proposeFor, pathFor, describe, readHarmony, writeHarmony, SOURCES,
-  MODES, keyName, modeChords, natureText, structureOf, voiceChord,
+  carryChoices, MODES, keyName, modeChords, natureText, structureOf, voiceChord,
 } from "./harmonize.js";
 import { voicingOf, playable } from "./generate.js";
 import { PROFILES, COLUMNS, readExplore, explore, distance, storyOf, highlights, compareRow } from "./counterpoint.js";
 import {
-  BEHAVIORS, WEIGHTS, STRATEGIES, MOTIONS, NOTE_ROLES, cellRoles, shiftLine, invertLine, conductVoice, setShift, underOf, voiceName, linesOf, seatsOf, against, report, makePlan, readLead, bassFor, conduct, strategy,
+  BEHAVIORS, WEIGHTS, STRATEGIES, MOTIONS, NOTE_ROLES, cellRoles, shiftLine, invertLine, conductVoice, setShift, placeVoice, underOf, voiceName, linesOf, seatsOf, against, report, makePlan, readLead, bassFor, conduct, strategy,
   setVoicePitch, swapVoices, toggleLock, fingerings, contourSvg,
 } from "./voices.js";
 
@@ -880,13 +883,23 @@ melodyMode.append(el("option", { value: "", textContent: "sin decir" }),
 let piece = readPiece();
 let melodySel = null; // índice de la nota que se está cambiando
 let melodyPast = []; // piezas anteriores, para deshacer
+const edits = []; // en qué orden se ha cambiado la melodía o las voces, para deshacer desde el arreglo
 
 // Todo cambio pasa por aquí: se guarda, se puede deshacer y se repinta.
 function setPiece(next, sel = melodySel, past = [...melodyPast, piece]) {
   if (next === piece) return;
+  const before = { line: piece.melody, fragments: fragmentsNow() };
+  if (past.length > melodyPast.length) edits.push("melody");
   melodyPast = past;
   piece = next;
+  if (before.line !== piece.melody) {
+    const after = { line: piece.melody, fragments: fragmentsNow() };
+    harmony.choices = carryChoices(harmony.choices, before, after);
+    harmony.base = carryChoices(harmony.base, before, after);
+    saveHarmony();
+  }
   melodySel = sel !== null && sel < piece.melody.notes.length ? sel : null;
+  if (melodySel === null && pick?.who === "melody") pick = null;
   melodyStatus.textContent = "";
   try { writePiece(piece); } catch (err) { melodyStatus.textContent = err.message; }
   renderMelody();
@@ -901,11 +914,19 @@ function typed(change) {
 function selectNote(i) {
   melodySel = i;
   melodyStatus.textContent = "";
-  renderMelody();
+  if (i === null && pick?.who === "melody") pick = null;
+  if (i !== null && now) pick = { who: "melody", at: now.score.events.find(e => e.who === "melody" && e.index === i).start };
+  paintMelody();
+  if (now) syncPick();
   melodyLine.querySelector('[aria-pressed="true"]')?.focus();
 }
 
 function renderMelody() {
+  paintMelody();
+  renderHarmony();
+}
+// Solo la secuencia, su editor y su mástil: elegir otra nota no cambia el arreglo.
+function paintMelody() {
   const { notes } = piece.melody;
   const top = Math.max(...notes.map(n => n.midi));
   const span = top - Math.min(...notes.map(n => n.midi));
@@ -948,7 +969,6 @@ function renderMelody() {
   melodyChords.value = piece.chords?.map(c => c.symbol).join(" ") ?? "";
   melodyBass.value = piece.bass ? lineText(piece.bass) : "";
   renderMelodyBoard();
-  renderHarmony();
 }
 
 // Llena, la posición elegida. A trazos, una nota escrita sin decir dónde: se
@@ -1062,7 +1082,9 @@ document.querySelector("#melody-repeat").addEventListener("click", () =>
   setMelody(insertNotes(piece.melody, [piece.melody.notes[melodySel]], melodySel + 1), melodySel + 1));
 document.querySelector("#melody-remove").addEventListener("click", () => setMelody(removeNote(piece.melody, melodySel), null));
 document.querySelector("#melody-done").addEventListener("click", () => selectNote(null));
-melodyUndo.addEventListener("click", () => setPiece(melodyPast.at(-1), null, melodyPast.slice(0, -1)));
+const forget = kind => { const i = edits.lastIndexOf(kind); if (i >= 0) edits.splice(i, 1); };
+const undoMelody = (sel = null) => { forget("melody"); setPiece(melodyPast.at(-1), sel, melodyPast.slice(0, -1)); };
+melodyUndo.addEventListener("click", () => undoMelody());
 // Vaciar quita las notas, no el contexto; y se puede deshacer.
 melodyClear.addEventListener("click", () => setMelody(emptyPiece().melody, null));
 
@@ -1140,13 +1162,14 @@ const fragmentsNow = () => fragmentsOf(piece.melody, { ...harmony.opt, meter: pi
 const fragmentsKey = fragments => fragments.map(f => [f.id, f.stress]);
 
 // Todo se recalcula de una vez. Con la pestaña cerrada no se gasta nada: al abrirla
-// se pinta (harmonyTuning a null hace de «pendiente»).
-function renderHarmony() {
+// se pinta (harmonyTuning a null hace de «pendiente»). Con `what` a "below", el arreglo ya
+// está pintado y solo se abre lo mismo en lo demás.
+function renderHarmony(what) {
   const run = ++harmonyRun;
   const { notes } = piece.melody;
   harmonyBox.hidden = !notes.length;
   scoreBox.hidden = transport.hidden = !notes.length;
-  if (!notes.length) player.stop();
+  if (!notes.length) { player.stop(); now = null; setWide(false); }
   if (!notes.length || !melodyTab.checked) { harmonyTuning = melodyTab.checked ? tuning.midis.join() : null; return; }
   harmonyTuning = tuning.midis.join();
   const { opt } = harmony;
@@ -1180,13 +1203,13 @@ function renderHarmony() {
       const svg = el("span", { innerHTML: compactSvg(d) });
       b.append(svg, el("span", { textContent: d.symbol }), el("small", { textContent: `suena ${d.joint}` }));
     } else b.append(el("small", { textContent: "sin acorde" }));
-    b.addEventListener("click", () => { harmonySel = i; harmonyShown = 6; renderHarmony(); harmonyFragments.children[i]?.focus(); });
+    b.addEventListener("click", () => { if (now) pick = { who: null, at: now.score.chords[i].start }; harmonySel = i; harmonyShown = 6; renderHarmony(); harmonyFragments.children[i]?.focus(); });
     return b;
   }));
 
   renderModes(fragments, key);
   renderFragment(fragments, key);
-  renderScore(fragments);
+  if (what !== "below") renderScore(fragments, key);
   renderExplore(fragments, key);
   renderVoices(fragments, key);
 
@@ -1194,6 +1217,7 @@ function renderHarmony() {
   // ha cambiado algo de lo que dependen (elegir un acorde no los cambia).
   const about = JSON.stringify([fragmentsKey(fragments), key, opt, harmonyTuning]);
   if (harmonyPaths.dataset.about === about) return;
+  pathsNow = [];
   delete harmonyPaths.dataset.about;
   harmonyPaths.replaceChildren(p("why", "Buscando recorridos…"));
   const plans = [...APPROACHES.map(a => ({ name: a.name, opt: { ...opt, ...a.w } })), ...(approach ? [] : [{ name: "Con tus mandos", opt }])];
@@ -1202,12 +1226,20 @@ function renderHarmony() {
     if (run !== harmonyRun) return;
     const plan = plans[cards.length];
     if (!plan) { harmonyPaths.dataset.about = about; return; }
-    cards.push(pathCard(plan.name, fragments, pathFor(fragments, key, plan.opt, tuning.midis)));
+    const path = pathFor(fragments, key, plan.opt, tuning.midis);
+    cards.push(pathCard(plan.name, fragments, path));
+    if (path.length === fragments.length) pathsNow.push({ name: `Recorrido: ${plan.name.toLowerCase()}`, steps: path.map(v => ({ symbol: v.symbol, frets: v.frets })) });
     harmonyPaths.replaceChildren(...cards);
+    if (cards.length === plans.length) fillVersions();
     setTimeout(next, 0);
   };
-  setTimeout(next, 0);
+  setTimeout(next, laterFor(harmonyPaths));
 }
+// Lo que se busca solo para tenerlo a mano espera a que se deje de tocar, si no está a la vista.
+const laterFor = box => {
+  const { top, bottom, height } = box.getBoundingClientRect();
+  return height && bottom > 0 && top < innerHeight ? 0 : 500;
+};
 
 // El diagrama pequeño dibuja cuatro trastes; una forma retocada a mano puede
 // abrirse más, y entonces mejor sin él que con notas fuera.
@@ -1426,105 +1458,128 @@ function putChord(symbol, fragments) {
   harmonyPicked();
 }
 
-// ── En el tiempo: la cuadrícula, el sonido y lo que pasa ────────────────────
-// score.js junta melodía, bajo y guitarra en una partitura; sound.js la toca. Se oye lo
-// elegido, o la solución que se haya pedido escuchar sin elegirla (`preview`).
+// ── El arreglo: todas las líneas en el tiempo, su sonido y lo que se mire de ellas ──
+// Tres cosas por separado, para no rehacer lo que no ha cambiado:
+//   `now`   lo que hay: la partitura (score.js) de lo elegido, o de la solución que se esté
+//           escuchando sin elegirla (`preview`). Se rehace al cambiar la música.
+//   el dibujo (arrange.js), que se rehace con eso y con el zoom.
+//   `pick`  qué se mira: { who, at }, una línea (o ninguna) y un momento. Cambiarlo solo pone
+//           clases, la capa de encima y el panel. Es el mismo para las tres vistas, y abre
+//           también la nota, el fragmento o la voz en las demás partes de la pestaña.
 
 const scoreBox = document.querySelector("#score");
 const scoreGrid = document.querySelector("#score-grid");
 const scoreNote = document.querySelector("#score-note");
 const scoreWhat = document.querySelector("#score-what");
 const scoreMore = document.querySelector("#score-more");
+const scorePanel = document.querySelector("#score-panel");
+const scoreStatus = document.querySelector("#score-status");
+const scorePreview = document.querySelector("#score-preview");
+const scoreUndo = document.querySelector("#score-undo");
+const scoreWide = document.querySelector("#score-wide");
+const melodyBox = document.querySelector("#melody");
+const tracksBox = document.querySelector("#tracks");
+const viewsBox = document.querySelector("#views");
 const transport = document.querySelector("#transport");
 const playButton = document.querySelector("#play");
 const playTempo = document.querySelector("#play-tempo");
 const playWhere = document.querySelector("#play-where");
 const playSource = document.querySelector("#play-source");
 const playGroups = document.querySelector("#play-groups");
+
 let preview = null; // { name, steps, about }
+let now = null; // { fragments, key, steps, score, what, links, tracks }
+let pick = null; // { who, at }
+let span = null; // { from, to }: el tramo elegido, en acordes
+let zoom = null; // cuánto mide una negra, o null: que quepa entero
+let view = "line";
+let pathsNow = []; // los recorridos ya calculados, para compararlos
+let versus = null; // nombre de la versión con la que se compara
+let fretSel = null; // traste por el que se pregunta en la vista de guitarra
+const unseen = new Set(); // líneas que no se dibujan
+let lit = []; // las notas dibujadas, para encender las que suenan
+
+const trackClass = who => (typeof who === "number" ? `t${who}` : `t-${who}`);
+const whoIs = id => (/^\d+$/.test(id) ? Number(id) : id);
+const trackName = who => now.tracks.find(t => t.who === who)?.name ?? "";
+
+// ── Sonido ──
 
 const player = createPlayer({ onChange: state => {
   playButton.textContent = state === "playing" ? "Pausar" : "Reproducir";
   if (state === "playing") requestAnimationFrame(followPlay);
-  else showPlace();
+  else {
+    // Al parar, lo que se mira es donde se ha quedado.
+    if (state === "paused" && now) { pick = { who: pick?.who ?? null, at: player.position() }; syncPick(); }
+    showPlace();
+    if (state === "stopped" && now) drawPanel();
+  }
   showSource();
 } });
 let sounding = "";
-const showSource = () => { playSource.textContent = player.solo === null ? sounding : `Suena: solo ${voiceName(player.solo, voicesNow?.map.n ?? 6)}`; };
+const showSource = () => { playSource.textContent = player.solo === null ? sounding : `Suena: solo ${voiceName(player.solo, now?.score ? 1 + Math.max(...now.score.events.map(e => (typeof e.who === "number" ? e.who : 0))) : 6)}`; };
 
 for (const [group, name] of Object.entries(GROUPS)) {
   const label = el("label"), box = el("input", { type: "checkbox", checked: true, name: group });
-  box.addEventListener("change", () => player.mute(group, !box.checked));
+  box.addEventListener("change", () => { player.mute(group, !box.checked); drawTracks(); });
   label.append(box, name);
   playGroups.append(label);
 }
 document.querySelector("#play-all").addEventListener("click", () => {
   player.only(null);
+  player.unmute();
   showSource();
-  for (const box of playGroups.querySelectorAll("input")) { box.checked = true; player.mute(box.name, false); }
+  drawTracks();
 });
 
+// El cursor, las notas encendidas y, si se está tocando, el mástil o el acorde que toca.
+let shownStep = null;
 function showPlace() {
   const svg = scoreGrid.querySelector("svg");
   if (!svg) return;
-  const at = player.position(), x = Number(svg.dataset.x0) + at * Number(svg.dataset.px);
+  const at = player.position(), playing = player.state === "playing", x = Number(svg.dataset.x0) + at * Number(svg.dataset.px);
   const head = svg.querySelector(".playhead");
   head.setAttribute("x1", x);
   head.setAttribute("x2", x);
-  playWhere.textContent = whereText(Math.floor(at / pulseOf(piece.meter) + 1e-6) * pulseOf(piece.meter), piece.meter);
-  if (player.state === "playing" && (x < scoreGrid.scrollLeft || x > scoreGrid.scrollLeft + scoreGrid.clientWidth - 40)) scoreGrid.scrollLeft = x - 40;
+  const text = whereText(Math.floor(at / pulseOf(piece.meter) + 1e-6) * pulseOf(piece.meter), piece.meter);
+  if (playWhere.textContent !== text) playWhere.textContent = text;
+  for (const n of lit) {
+    const on = playing && n.from <= at && n.to > at && (player.solo === null || player.solo === n.who) && !player.muted(n.who) && !player.muted(n.group);
+    if (on !== n.on) { n.on = on; n.node.classList.toggle("on", on); }
+  }
+  if (!playing) { shownStep = null; return; }
+  if (x < scoreGrid.scrollLeft || x > scoreGrid.scrollLeft + scoreGrid.clientWidth - 40) scoreGrid.scrollLeft = x - 40;
+  const step = stepAt(now.score, at);
+  if (step !== shownStep) { shownStep = step; if (view === "guitar" || view === "harmony") drawPanel(); }
 }
 function followPlay() {
+  if (player.state !== "playing") return;
   showPlace();
-  if (player.state === "playing") requestAnimationFrame(followPlay);
+  requestAnimationFrame(followPlay);
 }
 
-function renderScore(fragments) {
-  const midis = tuning.midis;
-  const about = JSON.stringify([fragments.map(f => f.id), midis]);
-  if (preview && preview.about !== about) preview = null;
-  const steps = preview?.steps ?? fragments.map(chosenFor);
-  const score = scoreOf({ piece, fragments, steps, tuning: midis });
-  player.load(score);
-  player.setTempo((piece.tempo ?? 90) * pulseOf(piece.meter));
-  if (document.activeElement !== playTempo) playTempo.value = piece.tempo ?? 90;
-  for (const box of playGroups.querySelectorAll("input")) box.disabled = !score.events.some(e => e.group === box.name);
-  const chosen = steps.filter(Boolean).length;
-  sounding = preview ? `Suena: ${preview.name}, sin elegir` : chosen ? `Suena: lo elegido${chosen < steps.length ? ` (${plural(steps.length - chosen, "fragmento", "fragmentos")} sin acorde)` : ""}` : "Suena: la melodía, aún sin acordes";
-  showSource();
-
-  const what = happenings(score);
-  scoreGrid.innerHTML = gridSvg(score, { what, selected: melodySel });
-  showPlace();
-  const rhythm = rhythmOf(piece.melody);
-  const bassLoose = score.events.some(e => e.who === "bass" && e.assumed);
-  const trouble = steps.every(Boolean) ? steps.flatMap((s, k) => (s.shift ?? []).map((_, v) => shiftTrouble(steps, k, v, midis)).filter(Boolean).map(t => `Al llegar al ${k + 1}º acorde, ${t}: el desfase se oye, pero no se puede tocar así.`)) : [];
-  scoreNote.textContent = [
-    rhythm === "none" && "Esta melodía no tiene ritmo. Para poder oírla suena a una negra por nota (a trazos), pero eso es un supuesto: no se guarda ni se analiza.",
-    rhythm === "some" && "Faltan duraciones: las notas a trazos suenan como negras solo para poder oírlas, y no se analiza nada hasta que estén todas.",
-    rhythm === "all" && !piece.meter && "Hay duraciones pero no compás, así que no hay tiempos fuertes.",
-    bassLoose && "El bajo externo no tiene ritmo propio: se reparte con los acordes o con las notas, si cuadran.",
-    ...trouble,
-  ].filter(Boolean).join(" ");
-  scoreMore.hidden = !what.length;
-  scoreMore.querySelector("summary").textContent = `Qué pasa en el tiempo (${what.length})`;
-  scoreWhat.replaceChildren(...what.map(h => {
-    const li = el("li");
-    li.append(button(h.where, "Ir ahí", () => { player.seek(h.at); showPlace(); }), " ", h.text);
-    return li;
-  }));
+function playSpan(from, to) {
+  player.stop();
+  player.range({ from, to });
+  player.play();
 }
 
-const listenButton = (name, steps, fragments) => button("escuchar", `Oír esta sin elegirla: ${name.toLowerCase()}`, () => {
+const listenButton = (name, steps, fragments) => button("escuchar", `Oír esta sin elegirla: ${name.toLowerCase()}`, () => listenTo(name, steps, fragments));
+function listenTo(name, steps, fragments, play = true) {
   player.stop();
   preview = { name, steps, about: JSON.stringify([fragments.map(f => f.id), tuning.midis]) };
-  renderScore(fragments);
+  renderScore(fragments, now.key);
+  if (play) player.play();
+}
+
+playButton.addEventListener("click", () => {
+  if (player.state === "playing") { player.pause(); return; }
+  if (player.state === "stopped") player.range(null); // «Reproducir» es todo; un tramo tiene su botón
   player.play();
 });
-
-playButton.addEventListener("click", () => (player.state === "playing" ? player.pause() : player.play()));
 document.querySelector("#play-stop").addEventListener("click", () => { player.stop(); showPlace(); });
-document.querySelector("#play-restart").addEventListener("click", () => { player.seek(0); player.play(); });
+document.querySelector("#play-restart").addEventListener("click", () => { player.range(null); player.seek(0); player.play(); });
+document.querySelector("#play-loop").addEventListener("change", e => player.repeat(e.target.checked));
 playTempo.addEventListener("input", () => {
   const tempo = Number(playTempo.value);
   if (!(tempo >= 20 && tempo <= 300)) return;
@@ -1533,15 +1588,597 @@ playTempo.addEventListener("input", () => {
   try { writePiece(piece); } catch (err) { melodyStatus.textContent = err.message; }
   player.setTempo(tempo * pulseOf(piece.meter));
 });
-scoreGrid.addEventListener("click", e => {
-  const note = e.target.closest("[data-note]");
-  if (note) { selectNote(Number(note.dataset.note)); return; }
-  const svg = scoreGrid.querySelector("svg");
-  player.seek((e.clientX - svg.getBoundingClientRect().left - Number(svg.dataset.x0)) / Number(svg.dataset.px));
-  showPlace();
-});
 // Al irse a otra pestaña se calla: allí no hay con qué pararla.
-document.addEventListener("change", e => { if (e.target.name === melodyTab.name && !melodyTab.checked) player.pause(); });
+document.addEventListener("change", e => { if (e.target.name === melodyTab.name && !melodyTab.checked) { player.pause(); setWide(false); } });
+
+// ── Lo que hay ──
+
+function renderScore(fragments, key) {
+  const midis = tuning.midis;
+  const about = JSON.stringify([fragments.map(f => f.id), midis]);
+  if (preview && preview.about !== about) preview = null;
+  const steps = preview?.steps ?? fragments.map(chosenFor);
+  const score = scoreOf({ piece, fragments, steps, tuning: midis });
+  now = { fragments, key, steps, score, what: happenings(score), links: linksOf(score), tracks: tracksOf(score) };
+  if (pick && (!now.tracks.some(t => t.who === pick.who) && pick.who !== null)) pick = { ...pick, who: null };
+  // La nota que se está cambiando puede haberse movido de sitio.
+  const mine = pick?.who === "melody" && melodySel !== null && score.events.find(e => e.who === "melody" && e.index === melodySel);
+  if (mine && noteAt(score, "melody", pick.at) !== mine) pick.at = mine.start;
+  if (pick) pick.at = Math.min(pick.at, score.length - 0.001);
+  if (span) span = span.to < score.chords.length ? span : null;
+  player.load(score);
+  player.setTempo((piece.tempo ?? 90) * pulseOf(piece.meter));
+  if (document.activeElement !== playTempo) playTempo.value = piece.tempo ?? 90;
+  const chosen = steps.filter(Boolean).length;
+  sounding = preview ? `Suena: ${preview.name}, sin elegir` : chosen ? `Suena: lo elegido${chosen < steps.length ? ` (${plural(steps.length - chosen, "fragmento", "fragmentos")} sin acorde)` : ""}` : "Suena: la melodía, aún sin acordes";
+  showSource();
+
+  scorePreview.hidden = !preview;
+  if (preview) {
+    scorePreview.replaceChildren(`Estás viendo «${preview.name}», sin elegir. `,
+      button("elegir esta", "Ponerla en lugar de la que tenías", () => takeSteps(preview.steps)), " ",
+      button("volver a la mía", "Dejar de verla", () => { player.stop(); preview = null; renderScore(fragments, key); }));
+  }
+  const rhythm = rhythmOf(piece.melody);
+  const bassLoose = score.events.some(e => e.who === "bass" && e.assumed);
+  const trouble = steps.every(Boolean) ? steps.flatMap((s, k) => (s.shift ?? []).map((_, v) => shiftTrouble(steps, k, v, midis)).filter(Boolean).map(t => `Al llegar al ${k + 1}º acorde, ${t}: el desfase se oye, pero no se puede tocar así.`)) : [];
+  scoreNote.textContent = [
+    rhythm === "none" && "Esta melodía no tiene ritmo. Para poder oírla suena a una negra por nota (a trazos), pero eso es un supuesto: no se guarda ni se analiza.",
+    rhythm === "some" && "Faltan duraciones: las notas a trazos suenan como negras solo para poder oírlas, y no se analiza nada hasta que estén todas.",
+    rhythm === "all" && !piece.meter && "Hay duraciones pero no compás, así que no hay tiempos fuertes.",
+    bassLoose && "El bajo externo no tiene ritmo propio: se reparte con los acordes o con las notas, si cuadran.",
+    !chosen ? "Todavía no hay guitarra: elige acordes o un recorrido entero más abajo, en Armonizar."
+      : chosen < steps.length && "Hasta que todos los fragmentos tengan acorde, la guitarra sale acorde a acorde y no como líneas.",
+    ...trouble,
+  ].filter(Boolean).join(" ");
+  const { what } = now;
+  scoreMore.hidden = !what.length;
+  scoreMore.querySelector("summary").textContent = `Qué pasa en el tiempo (${what.length})`;
+  scoreWhat.replaceChildren(...what.map(h => {
+    const li = el("li");
+    li.append(button(h.where, "Ir ahí", () => { player.seek(h.at); choosePick({ who: h.who, at: h.at }); }), " ", h.text);
+    return li;
+  }));
+  drawTracks();
+  drawGrid();
+}
+
+// Poner una secuencia entera como la elegida.
+function takeSteps(steps) {
+  const { fragments, key } = now;
+  player.stop();
+  preview = null;
+  if (voicesNow || steps.length < 2) setSteps(steps, { fragments, fresh: true });
+  else { fragments.forEach((f, i) => { choose(f, steps[i].symbol, steps[i].frets); Object.assign(harmony.choices[f.id], { under: steps[i].symbol ?? steps[i].under ?? null, seats: steps[i].seats ?? null }); }); harmonyPicked(); }
+}
+
+// Una ficha por línea: su nombre la elige; «ver» la dibuja y «oír» la hace sonar.
+function drawTracks() {
+  for (const box of playGroups.querySelectorAll("input")) {
+    box.checked = !player.muted(box.name);
+    box.disabled = !now?.score.events.some(e => e.group === box.name);
+  }
+  if (!now) return;
+  const focused = tracksBox.contains(document.activeElement) ? [...tracksBox.querySelectorAll("button")].indexOf(document.activeElement) : -1;
+  tracksBox.replaceChildren(...now.tracks.map(({ who, name }) => {
+    const chip = el("span", { className: trackClass(who) });
+    const group = now.score.events.find(e => e.who === who).group;
+    const toggle = (text, on, title, act) => {
+      const b = el("button", { type: "button", className: "small", textContent: text, title });
+      b.setAttribute("aria-pressed", on);
+      b.setAttribute("aria-label", `${text} ${name}`);
+      b.addEventListener("click", act);
+      return b;
+    };
+    const main = el("button", { type: "button", className: "name", textContent: name, title: "Seguir esta línea; las demás se atenúan" });
+    main.setAttribute("aria-pressed", pick?.who === who);
+    main.addEventListener("click", () => choosePick(pick?.who === who ? { ...pick, who: null } : { who, at: pick?.at ?? 0 }));
+    const audible = !player.muted(who) && !player.muted(group);
+    chip.append(main,
+      toggle("ver", !unseen.has(who), "Dibujarla o no", () => { if (!unseen.delete(who)) unseen.add(who); drawTracks(); drawPick(); }),
+      toggle("oír", audible, "Que suene o no", () => {
+        // Si la que calla es su grupo entero, se abre el grupo y siguen calladas las otras.
+        if (!audible && player.muted(group) && group !== who) {
+          for (const t of now.tracks) if (t.who !== who && now.score.events.find(e => e.who === t.who).group === group) player.mute(t.who, true);
+          player.mute(group, false);
+        }
+        player.mute(who, audible);
+        drawTracks();
+      }));
+    return chip;
+  }));
+  if (focused >= 0) tracksBox.querySelectorAll("button")[focused]?.focus();
+  scoreUndo.disabled = !lastEdit();
+}
+
+// ── El dibujo ──
+
+function drawGrid() {
+  const { score, what, links } = now;
+  // «Todo» es que quepa, pero sin estirar una melodía corta más de la cuenta.
+  const px = zoom ?? Math.min(melodyBox.classList.contains("wide") ? 160 : 72, fitPx(score, scoreGrid.clientWidth || 700));
+  const other = view === "compare" && versionNow();
+  const mine = new Set(score.events.map(e => [e.who, e.midi, e.start, e.duration].join()));
+  const ghost = other ? other.score.events.filter(e => !mine.has([e.who, e.midi, e.start, e.duration].join())) : [];
+  const { scrollLeft } = scoreGrid;
+  scoreGrid.innerHTML = gridSvg(score, { what, links, px, ghost });
+  scoreGrid.scrollLeft = scrollLeft;
+  lit = [...scoreGrid.querySelectorAll(".ev")].map(node => {
+    const e = score.events[node.dataset.i];
+    return { node, from: e.start, to: e.start + e.duration, who: e.who, group: e.group, on: false };
+  });
+  drawPick();
+  showPlace();
+}
+
+function setZoom(next) {
+  const svg = scoreGrid.querySelector("svg"), px = Number(svg.dataset.px);
+  // Lo que se mira (o el centro) se queda donde estaba.
+  const mid = scoreGrid.clientWidth / 2, at = (scoreGrid.scrollLeft + mid) / px, own = pick && pick.at * px - scoreGrid.scrollLeft;
+  const inside = own !== null && own >= 0 && own <= scoreGrid.clientWidth;
+  zoom = next && Math.max(3, Math.min(240, next(px)));
+  drawGrid();
+  const now2 = Number(scoreGrid.querySelector("svg").dataset.px);
+  scoreGrid.scrollLeft = inside ? pick.at * now2 - own : at * now2 - mid;
+}
+document.querySelector("#zoom-in").addEventListener("click", () => setZoom(px => px * 1.5));
+document.querySelector("#zoom-out").addEventListener("click", () => setZoom(px => px / 1.5));
+document.querySelector("#zoom-fit").addEventListener("click", () => setZoom(null));
+addEventListener("resize", () => { if (now && zoom === null && melodyTab.checked) drawGrid(); });
+
+// Ampliar es la misma sección a toda la ventana, con lo demás de la pestaña escondido.
+function setWide(on) {
+  if (melodyBox.classList.contains("wide") === on) return;
+  melodyBox.classList.toggle("wide", on);
+  scoreWide.setAttribute("aria-pressed", on);
+  scoreWide.textContent = on ? "Volver" : "Ampliar";
+  if (now) renderHarmony();
+  if (!on) scoreBox.scrollIntoView({ block: "start" });
+}
+scoreWide.addEventListener("click", () => setWide(!melodyBox.classList.contains("wide")));
+document.addEventListener("keydown", e => { if (e.key === "Escape" && melodyBox.classList.contains("wide")) setWide(false); });
+
+// ── Lo que se mira ──
+
+// Lo elegido, con clases y la capa de encima. No toca la partitura ni el dibujo.
+function drawPick() {
+  if (!now) return;
+  const svg = scoreGrid.querySelector("svg"), { score } = now, who = pick?.who ?? null;
+  const at = pick && noteAt(score, who, pick.at), step = pick ? stepAt(score, pick.at) : null;
+  for (const node of svg.querySelectorAll("[data-who]")) {
+    const id = whoIs(node.dataset.who);
+    node.classList.toggle("gone", unseen.has(id));
+    node.classList.toggle("dim", who !== null && id !== who);
+    if (node.dataset.i) node.classList.toggle("picked", !!at && score.events[node.dataset.i] === at);
+  }
+  for (const node of svg.querySelectorAll("[data-pair]")) node.classList.toggle("gone", node.dataset.pair.split(",").some(id => unseen.has(whoIs(id))));
+  for (const node of svg.querySelectorAll(".chordspan")) {
+    const k = Number(node.dataset.step);
+    node.classList.toggle("picked", span ? k >= span.from && k <= span.to : k === step);
+  }
+  const px = Number(svg.dataset.px), band = svg.querySelector(".range"), edge = span && spanBeats();
+  band.setAttribute("x", edge ? Number(svg.dataset.x0) + edge.from * px : 0);
+  band.setAttribute("width", edge ? (edge.to - edge.from) * px : 0);
+  svg.querySelector(".overlay").innerHTML = pick ? overlaySvg(score, { hi: Number(svg.dataset.hi), px }, { at: pick.at, who, links: now.links, hidden: unseen, against: unseen.has("melody") && who !== "bass" && now.tracks.some(t => t.who === "bass") ? "bass" : "melody" }) : "";
+  for (const b of tracksBox.querySelectorAll(".name")) b.setAttribute("aria-pressed", trackName(who) === b.textContent);
+  drawPanel();
+}
+const spanBeats = () => {
+  const { chords } = now.score, last = chords[span.to];
+  return { from: chords[span.from].start, to: last.start + last.duration };
+};
+
+// Elegir desde el arreglo: se abre lo mismo en el editor de la melodía, en Armonizar y en las
+// voces. Eso último cuesta más y no se está mirando, así que espera a que se deje de elegir.
+let syncing = null;
+function choosePick(next, nextSpan = null) {
+  pick = next;
+  span = nextSpan;
+  warn("");
+  if (player.state !== "playing" && pick) player.seek(pick.at);
+  syncPick();
+}
+function syncPick() {
+  drawPick();
+  showPlace();
+  const step = pick ? stepAt(now.score, pick.at) : harmonySel;
+  const e = pick && noteAt(now.score, pick.who, pick.at);
+  const sel = pick?.who === "melody" && e ? e.index : null;
+  if (sel !== melodySel) { melodySel = sel; paintMelody(); }
+  const voice = e && typeof pick.who === "number" && !preview ? { voice: pick.who, step } : null;
+  const moved = step !== harmonySel || voice?.voice !== voiceSel?.voice || voice?.step !== voiceSel?.step;
+  harmonySel = step;
+  voiceSel = voice;
+  if (!moved) return;
+  clearTimeout(syncing);
+  // Ampliado, lo demás no se ve: se pone al día al volver.
+  if (!melodyBox.classList.contains("wide")) syncing = setTimeout(renderHarmony, 250, "below");
+}
+// Pasar a otro momento sin soltar la línea.
+const go = at => choosePick({ who: pick?.who ?? null, at });
+
+scoreGrid.addEventListener("click", e => {
+  const svg = scoreGrid.querySelector("svg");
+  const at = Math.max(0, Math.min(now.score.length - 0.001, (e.clientX - svg.getBoundingClientRect().left - Number(svg.dataset.x0)) / Number(svg.dataset.px)));
+  const chord = e.target.closest(".chordspan"), note = e.target.closest(".ev");
+  if (chord) {
+    const k = Number(chord.dataset.step), from = span?.from ?? (pick ? stepAt(now.score, pick.at) : k);
+    choosePick({ who: pick?.who ?? null, at: now.score.chords[k].start }, e.shiftKey ? { from: Math.min(from, k), to: Math.max(span?.to ?? from, k) } : { from: k, to: k });
+  } else if (note) {
+    const x = now.score.events[note.dataset.i];
+    choosePick({ who: x.who, at: Math.max(x.start, Math.min(at, x.start + x.duration - 0.001)) });
+  } else {
+    player.seek(at);
+    choosePick({ who: null, at });
+  }
+});
+scoreGrid.addEventListener("keydown", e => {
+  const sideways = { ArrowLeft: -1, ArrowRight: 1 }[e.key], vertical = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+  if (e.key === " ") { e.preventDefault(); playButton.click(); return; }
+  if (!sideways && !vertical) return;
+  e.preventDefault();
+  const { score } = now, who = pick?.who ?? null, at = pick?.at ?? 0;
+  if (vertical && e.shiftKey) { nudge(-vertical); return; }
+  if (vertical) {
+    const seen = now.tracks.filter(t => !unseen.has(t.who)), i = seen.findIndex(t => t.who === who);
+    const next = seen[i < 0 ? 0 : Math.max(0, Math.min(seen.length - 1, i + vertical))];
+    if (next) choosePick({ who: next.who, at });
+    return;
+  }
+  const starts = (who === null ? score.chords : score.events.filter(x => x.who === who)).map(x => x.start).sort((a, b) => a - b);
+  const cur = starts.findLastIndex(t => t <= at + 1e-6), next = starts[Math.max(0, Math.min(starts.length - 1, cur + sideways))];
+  go(next);
+  const svg = scoreGrid.querySelector("svg"), x = next * Number(svg.dataset.px);
+  if (x < scoreGrid.scrollLeft + 20 || x > scoreGrid.scrollLeft + scoreGrid.clientWidth - 60) scoreGrid.scrollLeft = x - scoreGrid.clientWidth / 2;
+});
+
+// ── Tocar lo elegido ──
+
+scoreUndo.addEventListener("click", () => {
+  if (lastEdit() === "melody") undoMelody(melodySel);
+  else if (lastEdit()) undoVoices();
+});
+// Elegir un acorde nuevo olvida los cambios de las voces, y aquí también.
+function lastEdit() {
+  while (edits.at(-1) === "voices" && !voicesPast.length) edits.pop();
+  return edits.at(-1);
+}
+
+const pickedNote = () => pick && pick.who !== null ? noteAt(now.score, pick.who, pick.at) : null;
+// Subir o bajar la nota elegida, sea de quien sea.
+function nudge(d) {
+  const e = pickedNote();
+  if (!e) return;
+  if (e.who === "melody") setMelody(shiftNote(piece.melody, e.index, d, tuning.midis));
+  else if (e.who === "bass") setPiece({ ...piece, bass: shiftNote(piece.bass, e.index, d, tuning.midis) });
+  else if (preview) warn("Esto es una muestra: elígela para poder cambiarla.");
+  else if (voicesNow) moveVoice(e.who, cellAt(now.score, e, pick.at).step, d);
+  else warn("Para mover una voz hacen falta acordes en todos los fragmentos.");
+}
+
+// Melodía y bajo externo se editan igual: altura, figura, silencio y sitio.
+function lineTools(e) {
+  const bass = e.who === "bass", line = bass ? piece.bass : piece.melody, i = e.index, note = line.notes[i];
+  const put = next => (bass ? setPiece({ ...piece, bass: next }) : setMelody(next));
+  const acts = el("p", { className: "cuts" });
+  const figure = (label, first, value, set) => {
+    const wrap = el("label", { textContent: `${label} ` }), select = el("select");
+    select.append(...figures(first));
+    setFigure(select, value);
+    select.addEventListener("change", () => put(set(select.value ? Number(select.value) : null)));
+    wrap.append(select);
+    return wrap;
+  };
+  const slide = d => {
+    const next = slideNote(line, i, d);
+    if (!next) { warn("Ahí no cabe: no hay silencio ni nota al lado que pueda ceder ese tiempo."); return; }
+    pick = { ...pick, at: Math.max(0, e.start + d) };
+    put(next);
+  };
+  acts.append(
+    button("−1", "Bajar esta nota un semitono", () => nudge(-1)), button("+1", "Subir esta nota un semitono", () => nudge(1)),
+    button("−8ª", "Bajarla una octava", () => nudge(-12)), button("+8ª", "Subirla una octava", () => nudge(12)), " ",
+    figure("dura", "sin decir", note.duration, v => setDuration(line, i, v)), " ",
+    figure("silencio antes", "ninguno", note.rest, v => setRest(line, i, v ?? 0)));
+  if (!e.assumed) acts.append(" ", button("← antes", "Que entre una corchea antes, sin mover las demás", () => slide(-0.5)), button("después →", "Que entre una corchea después, sin mover las demás", () => slide(0.5)));
+  return acts;
+}
+
+// ── Los paneles ──
+// El mismo momento, mirado de tres maneras, y la comparación con otra versión.
+
+const VIEWS = { line: "Líneas", guitar: "Guitarra", harmony: "Armonía", compare: "Comparar" };
+viewsBox.append(...Object.entries(VIEWS).map(([id, textContent]) => {
+  const b = el("button", { type: "button", textContent });
+  b.dataset.view = id;
+  b.addEventListener("click", () => { const redraw = view === "compare" || id === "compare"; view = id; if (redraw) drawGrid(); else drawPanel(); });
+  return b;
+}));
+
+function drawPanel() {
+  if (!now) return;
+  for (const b of viewsBox.children) b.setAttribute("aria-pressed", b.dataset.view === view);
+  // Mientras suena se mira donde va el cursor; parado, lo elegido.
+  const at = player.state === "playing" ? player.position() : pick?.at ?? null;
+  const controls = () => [...scorePanel.querySelectorAll("button, select, input")];
+  const focused = scorePanel.contains(document.activeElement) ? controls().indexOf(document.activeElement) : -1;
+  const strip = scorePanel.querySelector(".strip")?.scrollLeft ?? 0;
+  scorePanel.replaceChildren(...{ line: linePanel, guitar: guitarPanel, harmony: harmonyPanel, compare: comparePanel }[view](at));
+  if (focused >= 0) controls()[focused]?.focus({ preventScroll: true });
+  const row = scorePanel.querySelector(".strip"), here = row?.querySelector('[aria-pressed="true"]');
+  if (row) {
+    row.scrollLeft = strip;
+    if (here && (here.offsetLeft - row.offsetLeft < strip || here.offsetLeft - row.offsetLeft + here.offsetWidth > strip + row.clientWidth)) row.scrollLeft = here.offsetLeft - row.offsetLeft - row.clientWidth / 3;
+  }
+}
+
+const swatch = who => el("span", { className: `swatch ${trackClass(who)}` });
+const spanText = () => { const { chords } = now.score; return span.from === span.to ? chords[span.from].name ?? "sin acorde" : `${span.to - span.from + 1} acordes`; };
+
+// Escuchar lo elegido: el tramo, o la nota, o el acorde.
+function listenTools() {
+  const acts = el("p", { className: "cuts" }), { score } = now, last = score.chords.length - 1;
+  const step = stepAt(score, pick.at), e = pickedNote(), chord = score.chords[step];
+  if (span) {
+    acts.append(button("oír el tramo", "Tocar solo lo que está marcado", () => { const x = spanBeats(); playSpan(x.from, x.to); }));
+  } else {
+    if (e) acts.append(button("oír esta nota y lo que suena con ella", "Tocar lo que dura esta nota", () => playSpan(e.start, e.start + e.duration)));
+    acts.append(button("oír este acorde", "Tocar lo que dura el acorde", () => playSpan(chord.start, chord.start + chord.duration)));
+  }
+  const from = span?.from ?? step, to = span?.to ?? step;
+  if (to < last) acts.append(button(span ? "alargar un acorde" : "elegir un tramo desde aquí", "El tramo coge también el acorde siguiente", () => { span = { from, to: to + 1 }; drawPick(); }));
+  if (span && to > from) acts.append(button("acortar", "Quitar el último acorde del tramo", () => { span = { from, to: to - 1 }; drawPick(); }));
+  acts.append(button("oír desde aquí", "Tocar desde este momento hasta el final", () => { player.stop(); player.seek(span ? score.chords[from].start : pick.at); player.play(); }));
+  return acts;
+}
+
+// Líneas: la nota o el momento, lo que suena con ella y cómo editarla.
+function linePanel() {
+  if (!pick) return [p("why", "Pulsa una nota para ver qué suena con ella y cambiarla, un acorde para oír ese tramo, o el nombre de una línea para seguirla.")];
+  const { score, links, what } = now, e = pickedNote(), out = [];
+  const m = momentAt(score, pick.at, pick.who ?? "melody"), me = m.notes.find(n => n.who === pick.who);
+  const where = whereText(e ? e.start : pick.at, piece.meter), chordName = m.chord.name;
+  const title = el("h3");
+  if (me) {
+    title.append(swatch(pick.who), `${pitchName(me.midi)}, ${me.name}`);
+    out.push(title, p("why", [
+      `${where[0].toUpperCase()}${where.slice(1)}`, e.assumed ? "duración supuesta" : figureName(e.duration),
+      chordName && (me.degree && me.own ? `${me.degree} de ${m.chord.s.symbol}` : me.own === false ? `no es de ${m.chord.s.symbol}` : `sobre ${chordName}`),
+      me.cell && `${6 - me.cell.string}ª cuerda, ${me.cell.fret ? `traste ${me.cell.fret}` : "al aire"}`,
+    ].filter(Boolean).join(" · ") + "."));
+  } else {
+    title.textContent = span ? `Tramo: ${spanText()}` : `${where[0].toUpperCase()}${where.slice(1)}${pick.who !== null ? `: ${trackName(pick.who)} calla` : ""}`;
+    out.push(title);
+  }
+  if (e && !preview) {
+    if (typeof e.who === "string") out.push(lineTools(e));
+    else if (voicesNow) out.push(voiceTools(e.who, me.cell.step)[1]);
+  }
+  out.push(listenTools());
+
+  // Con qué suena. Cómo se mueve cada una al llegar aquí y al irse sale de sus enlaces.
+  if (m.notes.length) {
+    const table = el("table"), head = el("tr");
+    const refName = m.ref && (pick.who === null ? "la melodía" : "esta nota");
+    head.append(...["suena", "", chordName ? `en ${chordName}` : "", refName ? `con ${refName}` : "", "después"].map(textContent => el("th", { textContent })));
+    table.append(head, ...m.notes.map(n => {
+      const tr = el("tr"), name = el("td"), next = links.find(l => l.from === n.event);
+      const b = button(n.name, `Seguir ${n.name}`, () => choosePick({ who: n.who, at: pick.at }));
+      name.append(swatch(n.who), b);
+      tr.append(name, el("td", { textContent: `${pitchName(n.midi)}${n.held ? " (ya sonaba)" : ""}` }),
+        el("td", { textContent: n.own === false ? "ajena" : n.degree ?? "", className: n.own === false ? "rub" : "" }),
+        el("td", { textContent: n.distance === null ? "" : `${intervalName(n.distance)}${n.distance ? n.distance < 0 ? " por debajo" : " por encima" : ""}`, className: n.kind ?? "" }),
+        el("td", { textContent: !next ? n.event.start + n.event.duration > score.length - 0.001 ? "hasta el final" : "termina" : next.rest ? "calla" : next.delta ? `${next.delta > 0 ? "sube" : "baja"} a ${pitchName(next.to.midi)}` : "se repite" }));
+      return tr;
+    }));
+    const wrap = el("div", { className: "scroll" });
+    wrap.append(table);
+    out.push(wrap);
+  }
+  // Lo que ya sabe decir score.js de esa nota, y cómo va la línea respecto a la melodía.
+  const mine = what.filter(h => (pick.who === null ? h.at <= pick.at + 1e-6 && h.until > pick.at : h.who === pick.who && e && h.at < e.start + e.duration && h.until > e.start));
+  const story = mine.slice(0, 6).map(h => h.text);
+  if (pick.who !== null && pick.who !== "melody") {
+    const moves = motionsOf(score, links, pick.who, "melody"), count = k => moves.filter(x => x.motion === k).length;
+    const parts = Object.entries(MOTION_MARKS).filter(([k]) => count(k)).map(([k, [mark, name]]) => `${name} ${mark}, ${count(k)}`);
+    if (parts.length) story.push(`De ${plural(moves.length, "movimiento", "movimientos")} de esta línea respecto a la melodía: ${parts.join("; ")}.`);
+  }
+  if (story.length) {
+    const ul = el("ul", { className: "story" });
+    ul.append(...story.map(textContent => el("li", { textContent })));
+    out.push(ul);
+  }
+  return out;
+}
+
+// Guitarra: el acorde del momento en el mástil, cada nota del color de su voz.
+function guitarPanel(at) {
+  const { score, steps, tracks } = now, midis = tuning.midis;
+  const step = at === null ? 0 : stepAt(score, at), chord = score.chords[step], playing = player.state === "playing";
+  if (!steps[step]) return [p("why", "Aquí no hay acorde todavía: elígelo en Armonizar, o pon un recorrido entero.")];
+  const t = at ?? 0, m = momentAt(score, t), who = typeof pick?.who === "number" ? pick.who : null;
+  const labels = [], marks = [];
+  // El recorrido de la voz elegida: por qué trastes pasa antes y después, numerados por acorde.
+  const near = 6;
+  if (who !== null) {
+    const spots = new Map();
+    for (const e of score.events.filter(x => x.who === who)) {
+      for (const c of e.cells) {
+        if (Math.abs(c.step - step) > near) continue;
+        const id = `${c.string},${c.fret}`, x = spots.get(id) ?? { string: c.string, fret: c.fret, cls: `track old ${trackClass(who)}`, orders: [] };
+        if (!x.orders.includes(c.step + 1)) x.orders.push(c.step + 1);
+        spots.set(id, x);
+      }
+    }
+    marks.push(...[...spots.values()].map(x => ({ ...x, tag: x.orders.length > 2 ? `${x.orders[0]}…${x.orders.at(-1)}` : x.orders.join("·") })));
+  }
+  const frets = [-1, -1, -1, -1, -1, -1];
+  for (const n of m.notes) {
+    if (!n.cell) continue;
+    frets[n.cell.string] = n.cell.fret;
+    labels[n.cell.string] = n.short ?? "";
+    marks.push({ string: n.cell.string, fret: n.cell.fret, cls: `track ${trackClass(n.who)}${n.who === who ? " here" : ""}`, tag: n.who === who ? String(step + 1) : "" });
+  }
+  const top = m.notes.find(n => n.who === "melody");
+  if (top) {
+    const note = piece.melody.notes[top.event.index], place = placedAt(note, midis) ?? positionsOf(top.midi, midis).find(x => frets[x.string] !== x.fret);
+    if (place && frets[place.string] !== place.fret) marks.push({ ...place, cls: "track t-melody" });
+  }
+  const title = el("h3", { textContent: `${chord.name}, acorde ${step + 1} de ${score.chords.length}` });
+  const board = el("div", { className: "board", innerHTML: fretboardSvg(frets, { tuning: midis, labels, marks }) });
+  board.addEventListener("click", e => {
+    const cell = e.target.closest("[data-string]");
+    if (!cell || player.state === "playing") return;
+    fretSel = { string: Number(cell.dataset.string), fret: Number(cell.dataset.fret) };
+    drawPanel();
+  });
+  const out = [title, board, p("why", `Cada color es una voz; a trazos, la melodía, que no la toca la guitarra; a la derecha, qué es cada nota del acorde.${who !== null ? ` Apagado, por dónde pasa ${trackName(who)} en los ${near} acordes de cada lado, con su número.` : " Elige una voz para ver su recorrido."}`)];
+  const hands = el("p", { className: "why" });
+  hands.append(...m.notes.filter(n => n.cell).flatMap(n => { const s = el("span"); s.append(swatch(n.who), `${n.name}: ${pitchName(n.midi)}, ${6 - n.cell.string}ª ${n.cell.fret ? `traste ${n.cell.fret}` : "al aire"}`); return [s, " · "]; }).slice(0, -1));
+  out.push(hands);
+  if (playing) return out;
+  out.push(...fretAnswer(step, who));
+
+  // Las mismas notas en otro sitio: cambia la mano y no lo que suena.
+  if (voicesNow && !preview) {
+    const others = fingerings(voicesNow.steps, step, midis).slice(0, 10);
+    if (others.length > 1) {
+      const box = el("div", { className: "hands" });
+      box.append(...others.map(x => {
+        const v = voicingOf(steps[step].symbol, x.frets, midis);
+        const b = el("button", { type: "button", title: x.frets.map(f => (f < 0 ? "×" : f)).join(" "), innerHTML: compactSvg(v) ? shapeSvg(v.position) : x.frets.map(f => (f < 0 ? "×" : f)).join(" ") });
+        b.setAttribute("aria-pressed", x.frets.join() === steps[step].frets.join());
+        b.addEventListener("click", () => setSteps(voicesNow.steps.with(step, x)));
+        return b;
+      }));
+      out.push(p("why", "Las mismas notas, en otros sitios del mástil:"), box);
+    } else out.push(p("why", "Estas notas, con cuatro dedos, no se pueden tocar en otro sitio."));
+  }
+  if (!playable(steps[step].frets)) out.push(p("why", "Con cuatro dedos no se llega a este acorde."));
+  return out;
+}
+
+// Preguntar por un traste: qué voz pasa por ahí y cuándo; y, con una voz elegida, llevarla.
+function fretAnswer(step, who) {
+  if (!fretSel) return [];
+  const { string, fret } = fretSel, { score } = now, midi = tuning.midis[string] + fret;
+  const uses = score.events.filter(e => e.cells?.some(c => c.string === string && c.fret === fret)).map(e => ({ who: e.who, at: e.start })).sort((a, b) => a.at - b.at);
+  const row = el("p", { className: "cuts" });
+  row.append(`${pitchName(midi)}, ${6 - string}ª cuerda, ${fret ? `traste ${fret}` : "al aire"}: `);
+  if (!uses.length) row.append("ninguna voz pasa por ahí. ");
+  for (const u of uses.slice(0, 12)) row.append(button(`${trackName(u.who)}, ${whereText(u.at, piece.meter)}`, "Ir a ese momento", () => choosePick(u)), " ");
+  if (uses.length > 12) row.append(`y ${uses.length - 12} veces más. `);
+  if (who !== null && voicesNow && !preview) {
+    const at = voicesNow.map.lines[who]?.[step];
+    if (at && (at.string !== string || at.fret !== fret)) {
+      row.append(button(`llevar aquí ${trackName(who)}`, "En este acorde, esa voz toca esta nota", () => {
+        const next = placeVoice(voicesNow.steps, step, who, { string, fret }, tuning.midis);
+        if (next) { fretSel = null; setSteps(next); } else warn("Esa cuerda ya la usa otra voz en este acorde.");
+      }));
+    }
+  }
+  return [row];
+}
+
+// Armonía: la sucesión de acordes y, del que se mira, de dónde viene, qué se queda y qué roza.
+function harmonyPanel(at) {
+  const { score, key } = now, step = at === null ? 0 : stepAt(score, at), c = chordAt(score, step, key);
+  const strip = el("div", { className: "strip" });
+  strip.append(...score.chords.map((x, k) => {
+    const b = el("button", { type: "button", textContent: x.name ?? "sin acorde" });
+    const v = x.name && chordAt(score, k, key);
+    b.append(el("small", { textContent: whereText(x.start, piece.meter) }));
+    if (v) b.append(el("small", { textContent: k ? v.kept.length ? `${v.kept.length === 1 ? "se queda" : "se quedan"} ${v.kept.map(pitchName).join(" ")}` : "cambia entero" : "empieza" }));
+    b.setAttribute("aria-pressed", k === step);
+    b.addEventListener("click", () => choosePick({ who: pick?.who ?? null, at: x.start }));
+    return b;
+  }));
+  const out = [p("why", `Alrededor de ${keyName(key)}.${KEY_SOURCES[key.source]}`), strip];
+  if (!c.name) return [...out, p("why", "Este fragmento no tiene acorde.")];
+  const m = momentAt(score, at ?? 0), list = tensionsAt(score, at ?? 0);
+  const names = list2 => list2.map(pitchName).join(", ");
+  out.push(el("h3", { textContent: c.name }), p("why", [
+    c.nature && `${c.nature[0].toUpperCase()}${c.nature.slice(1)}`, c.relation && `${c.relation[0].toUpperCase()}${c.relation.slice(1)}`,
+    `Suenan ${m.notes.map(n => `${pitchName(n.midi)}${n.short ? ` (${n.own ? n.short : "ajena"})` : ""}`).join(", ")}`,
+  ].filter(Boolean).join(". ") + "."));
+  if (step) out.push(p("why", `Al llegar: ${[c.kept.length && `se ${c.kept.length === 1 ? "queda" : "quedan"} ${names(c.kept)}`, c.gone.length && `se ${c.gone.length === 1 ? "va" : "van"} ${names(c.gone)}`, c.added.length && `${c.added.length === 1 ? "entra" : "entran"} ${names(c.added)}`].filter(Boolean).join("; ")}.`));
+  const ul = el("ul", { className: "story" });
+  ul.append(...list.map(x => el("li", { textContent: tensionText(x), className: x.kind })));
+  out.push(list.length ? ul : p("why", "En este momento no roza nada, ni hay tensiones con la melodía."));
+  return out;
+}
+
+// ── Comparar ──
+
+// Con qué se puede comparar lo que se ve: lo elegido, su partida, lo guardado y lo buscado.
+function versionsNow() {
+  if (!now) return [];
+  const { fragments } = now, midis = tuning.midis.join(), mine = fragments.map(chosenFor);
+  const base = fragments.map(f => harmony.base[f.id]).map(b => (b?.tuning.join() === midis ? b : null));
+  return [
+    preview && mine.every(Boolean) && { name: "Lo elegido", steps: mine },
+    base.every(Boolean) && mine.every(Boolean) && !sameFrets(base, mine) && { name: "La propuesta de partida", steps: base },
+    ...harmony.versions.map((v, i) => v.steps.length === fragments.length && v.steps[0].tuning.join() === midis && { name: `Guardada: ${v.name}`, steps: v.steps, saved: i }),
+    ...pathsNow, ...exploredNow,
+  ].filter(v => v && v.steps.length === fragments.length);
+}
+function versionNow() {
+  if (!now.steps.every(Boolean)) return null;
+  const all = versionsNow(), v = all.find(x => x.name === versus) ?? all[0];
+  return v ? { ...v, score: scoreOf({ piece, fragments: now.fragments, steps: v.steps, tuning: tuning.midis }) } : null;
+}
+// Ha llegado otra versión con la que comparar.
+function fillVersions() { if (now && view === "compare" && !scorePanel.contains(document.activeElement)) drawGrid(); }
+
+function saveVersion(given) {
+  let name = given;
+  for (let i = 2; harmony.versions.some(v => v.name === name); i++) name = `${given} (${i})`;
+  harmony.versions = [...harmony.versions, { name, steps: now.steps.map(({ symbol, under = null, frets, seats = null, locked = [], shift = null }) => ({ symbol, under: symbol ?? under, frets, seats, locked, shift, tuning: [...tuning.midis] })) }];
+  saveHarmony();
+  drawPanel();
+}
+
+function comparePanel() {
+  const { score, steps, fragments, key } = now;
+  if (!steps.every(Boolean)) return [p("why", "Para comparar hace falta un arreglo con acorde en todos los fragmentos.")];
+  const out = [], all = versionsNow(), other = versionNow();
+  const keep = el("p", { className: "cuts" }), name = el("input", { value: `Versión ${harmony.versions.length + 1}`, ariaLabel: "Nombre de la versión" });
+  keep.append("Guardar lo que se ve como ", name, " ", button("guardar", "Queda en este navegador, para comparar", () => saveVersion(name.value.trim() || "Sin nombre")));
+  const more = button("buscar más", "Lo mismo que «Explorar»: cromática, contraria, con pedales, libre…", () => { more.disabled = true; more.textContent = "buscando…"; more.blur(); runExplore(); });
+  if (!other) {
+    const row = el("p", { className: "cuts" });
+    row.append("Todavía no hay otra versión con la que comparar. ", more);
+    return [row, keep];
+  }
+  const row = el("p", { className: "cuts" }), select = el("select", { ariaLabel: "Con qué comparar" });
+  select.append(...all.map(v => el("option", { value: v.name, textContent: v.name })));
+  select.value = other.name;
+  select.addEventListener("change", () => { versus = select.value; drawGrid(); });
+  const mine = preview?.name ?? "Lo que tienes";
+  row.append(`${mine}, frente a `, select, " ", more);
+  if (other.saved !== undefined) row.append(button("borrar", "Quitar esta versión guardada", () => { harmony.versions = harmony.versions.filter((_, i) => i !== other.saved); saveHarmony(); versus = null; drawGrid(); }));
+  const listen = el("p", { className: "cuts" });
+  listen.append(button("oír la que se ve", mine, () => { player.stop(); player.play(); }),
+    button("ver y oír la otra", other.name, () => { versus = preview ? preview.name : "Lo elegido"; listenTo(other.name.replace(/^[^:]+: /, ""), other.steps, fragments); }),
+    button("elegir la otra", "Ponerla en lugar de la que tenías; se puede deshacer", () => takeSteps(other.steps)));
+  out.push(row, listen);
+
+  const d = diffOf({ steps, score }, other, { fragments, key, tuning: tuning.midis });
+  const facts = el("ul", { className: "story" }), say = textContent => facts.append(el("li", { textContent }));
+  say(d.chords.length ? `Cambian ${d.chords.length} de ${steps.length} acordes: ${d.chords.slice(0, 8).map(c => `${c.a} → ${c.b} (${whereText(c.at, piece.meter)})`).join(", ")}${d.chords.length > 8 ? "…" : ""}.` : "Los acordes son los mismos.");
+  if (d.sizes[0] !== d.sizes[1]) say(`Una tiene ${d.sizes[0]} voces y la otra ${d.sizes[1]}: se comparan desde arriba, y los bajos entre sí.`);
+  for (const v of d.voices) say(v.changed.length ? `${v.name[0].toUpperCase()}${v.name.slice(1)}: cambia en ${v.changed.length} de ${steps.length} acordes.` : `${v.name[0].toUpperCase()}${v.name.slice(1)}: igual.`);
+  if (d.refingered.length) say(`En ${plural(d.refingered.length, "acorde", "acordes")} suena lo mismo, pero se toca en otro sitio.`);
+  const table = el("table"), head = el("tr");
+  head.append(el("th"), el("th", { textContent: mine }), el("th", { textContent: other.name }));
+  const reg = r => `${pitchName(r.low)} a ${pitchName(r.high)}, en torno a ${pitchName(Math.round(r.mean))}`;
+  const line = (label, a, b) => { const tr = el("tr"); tr.append(el("th", { textContent: label }), el("td", { textContent: a }), el("td", { textContent: b })); return tr; };
+  table.append(head, line("registro", ...d.register.map(reg)), ...Object.entries({ ...COLUMNS.music, ...COLUMNS.hand }).map(([k, label]) => line(label, d.rows[0][k], d.rows[1][k])));
+  const wrap = el("div", { className: "scroll" });
+  wrap.append(table);
+  out.push(p("why", "En la cuadrícula, a trazos blancos, las notas de la otra que no coinciden. Son diferencias, no una nota: ninguna es la buena."), facts, wrap, keep);
+  return out;
+}
 
 // ── Explorar: acordes y líneas a la vez ─────────────────────────────────────
 // Los perfiles, la búsqueda y las frases son de counterpoint.js. Se busca al pedirlo, y
@@ -1558,6 +2195,7 @@ const exploreList = document.querySelector("#explore-list");
 let exploring = readExplore(harmony.explore);
 let exploreNow = null; // de qué depende la búsqueda
 let exploreRun = 0;
+let exploredNow = []; // las últimas soluciones, para poder compararlas
 
 const exploreChanged = () => {
   harmony.explore = exploring;
@@ -1597,6 +2235,7 @@ function renderExplore(fragments, key) {
   exploreNow = { about, fragments, key, steps, bass, short: fragments.length < 2 };
   if (!stale) return;
   exploreRun++;
+  exploredNow = [];
   if (exploreList.children.length) exploreStatus.textContent = "Ha cambiado lo que se pide: vuelve a explorar.";
   exploreList.replaceChildren();
   exploreTable.replaceChildren();
@@ -1609,6 +2248,7 @@ function runExplore() {
   exploreTable.replaceChildren();
   if (short) { exploreStatus.textContent = "Hacen falta al menos dos fragmentos para que haya movimiento."; return; }
   exploreStatus.textContent = "Buscando…";
+  exploredNow = [];
   const search = explore({ fragments, key, opt: harmony.opt, tuning: midis, bass, steps, ...exploring });
   const rows = [];
   let dropped = 0;
@@ -1632,6 +2272,8 @@ function runExplore() {
         document.querySelector("#voices-title").scrollIntoView({ block: "start" });
       }));
       renderExploreTable(rows);
+      exploredNow.push({ name: `Explorada: ${name.toLowerCase()}`, steps: out.steps });
+      fillVersions();
     } else dropped++;
     setTimeout(next, 0);
   };
@@ -1732,6 +2374,7 @@ function renderVoices(fragments, key) {
 function setSteps(next, { fragments = voicesNow.fragments, fresh = false } = {}) {
   if (!next) return;
   voicesPast.push({ choices: harmony.choices, base: harmony.base });
+  edits.push("voices");
   harmony.choices = { ...harmony.choices };
   harmony.base = { ...harmony.base };
   fragments.forEach((f, i) => {
@@ -1741,29 +2384,30 @@ function setSteps(next, { fragments = voicesNow.fragments, fresh = false } = {})
     if (fresh) harmony.base[f.id] = c;
     else harmony.base[f.id] ??= voicesNow.base[i];
   });
-  voicesStatus.textContent = "";
+  warn("");
   voicesChanged();
 }
 // Repinta y deja el foco en la nota que se estaba tocando.
 function voicesChanged() {
+  const here = scoreBox.contains(document.activeElement);
   harmonyPicked();
-  voicesMap.querySelector(".picked")?.focus({ preventScroll: true });
+  if (!here) voicesMap.querySelector(".picked")?.focus({ preventScroll: true });
+}
+// Los avisos se dicen donde se esté tocando: abajo y en el arreglo.
+const warn = text => { voicesStatus.textContent = scoreStatus.textContent = text; };
+
+function moveVoice(v, k, d) {
+  const { steps, map } = voicesNow, midi = map.lines[v][k].midi + d;
+  const next = setVoicePitch(steps, k, v, midi, tuning.midis);
+  if (next) setSteps(next);
+  else warn(`${pitchName(midi)} no tiene dónde ponerse en este mástil sin quitar otra nota.`);
 }
 
-function renderVoiceCell() {
-  const { steps, melody, bass, map, fragments } = voicesNow;
-  const midis = tuning.midis;
-  voicesCell.replaceChildren();
-  voicesFacts.replaceChildren();
-  voicesBoard.hidden = !voiceSel;
-  if (!voiceSel) return;
-  const { voice: v, step: k } = voiceSel;
-  const c = map.lines[v][k];
-  const move = d => {
-    const next = setVoicePitch(steps, k, v, c.midi + d, midis);
-    if (next) setSteps(next);
-    else voicesStatus.textContent = `${pitchName(c.midi + d)} no tiene dónde ponerse en este mástil sin quitar otra nota.`;
-  };
+// Una nota de guitarra: cuál es y todo lo que se le puede hacer. Lo usan el mapa de voces y el arreglo.
+function voiceTools(v, k) {
+  const { steps, map, fragments } = voicesNow;
+  const midis = tuning.midis, c = map.lines[v][k];
+  const move = d => moveVoice(v, k, d);
   const title = el("p", { className: "head" });
   title.append(el("strong", { className: `v${v}`, textContent: `${voiceName(v, map.n)}, ${pitchName(c.midi)}` }),
     ` · ${6 - c.string}ª cuerda, ${c.fret ? `traste ${c.fret}` : "al aire"}, con ${fragments[k].main.name}`);
@@ -1789,10 +2433,11 @@ function renderVoiceCell() {
   }
   const swap = el("select", { title: "Desde este acorde, las dos voces cambian de línea. No cambia ninguna nota" });
   swap.append(el("option", { value: "", textContent: "desde aquí es…" }),
-    ...map.lines.map((_, u) => u).filter(u => u !== v).map(u => el("option", { value: u, textContent: `la ${voiceName(u, map.n)}` })));
+    ...map.lines.map((_, u) => u).filter(u => u !== v).map(u => el("option", { value: u, textContent: `la ${voiceName(u, map.n)}`.replace("la bajo", "el bajo") })));
   swap.addEventListener("change", () => {
     const u = Number(swap.value);
     voiceSel = { voice: u, step: k };
+    if (pick?.who === v) pick = { ...pick, who: u };
     setSteps(swapVoices(steps, k, v, u, midis));
   });
   // La línea entera, con su dibujo: a otra altura o vuelta del revés.
@@ -1803,7 +2448,7 @@ function renderVoiceCell() {
   whole.addEventListener("change", () => {
     const next = whole.value === "flip" ? invertLine(steps, v, midis) : shiftLine(steps, v, ...(([d, from]) => [Number(d), midis, Number(from)])(whole.value.split(",")));
     if (next) setSteps(next);
-    else { voicesStatus.textContent = "Alguna nota de la línea no tiene dónde ponerse sin quitar otra: se queda como estaba."; whole.value = ""; }
+    else { warn("Alguna nota de la línea no tiene dónde ponerse sin quitar otra: se queda como estaba."); whole.value = ""; }
   });
   // Con ritmo, una voz puede llegar tarde a su acorde (un retardo) o antes (una anticipación).
   if (k && c.delta && !c.gap && fragments[k].at !== undefined) {
@@ -1817,13 +2462,26 @@ function renderVoiceCell() {
   }
   acts.append(" ", button("escuchar sola", `Oír solo ${voiceName(v, map.n)}`, () => {
     player.stop();
-    if (preview) { preview = null; renderScore(fragments); }
+    if (preview) { preview = null; renderScore(fragments, voicesNow.key); }
     player.only(v);
     player.play();
   }));
   const role = cellRoles(map.lines, steps, midis)[v][k];
   if (role) title.append(` · ${NOTE_ROLES[role]}, no es de ${steps[k].symbol ?? steps[k].under}`);
-  acts.append(" ", swap, " ", whole, " ", button("cerrar", "Dejar de mirar esta voz", () => { voiceSel = null; renderHarmony(); }));
+  acts.append(" ", swap, " ", whole);
+  return [title, acts];
+}
+
+function renderVoiceCell() {
+  const { melody, bass, map } = voicesNow;
+  const midis = tuning.midis;
+  voicesCell.replaceChildren();
+  voicesFacts.replaceChildren();
+  voicesBoard.hidden = !voiceSel;
+  if (!voiceSel) return;
+  const { voice: v, step: k } = voiceSel;
+  const [title, acts] = voiceTools(v, k);
+  acts.append(" ", button("cerrar", "Dejar de mirar esta voz", () => { voiceSel = null; pick = null; renderHarmony(); }));
   voicesCell.append(title, acts);
 
   // La línea frente a la melodía, y en el mástil.
@@ -1989,6 +2647,13 @@ function renderWays() {
   const locks = steps.some(s => s.locked.length) ? steps.map(s => [s.frets, s.locked, s.seats]) : null;
   const about = JSON.stringify([base.map(b => [b.symbol, b.frets]), locks, n, lead.weights, harmony.opt, tuning.midis, bass, fragmentsKey(fragments)]);
   if (voicesWays.dataset.about === about) return;
+  // Son varias secuencias enteras: si son largas, no se buscan hasta que se vayan a ver.
+  if (melodyBox.classList.contains("wide") || (fragments.length > 24 && laterFor(voicesWays))) {
+    waysRun++;
+    voicesWays.replaceChildren(p("why", "Se buscan al llegar aquí."));
+    delete voicesWays.dataset.about;
+    return;
+  }
   voicesWays.dataset.about = about;
   const run = ++waysRun;
   const args = leadArgs();
@@ -2007,8 +2672,10 @@ function renderWays() {
     if (out) known.push(out.steps);
     setTimeout(next, 0, i + 1);
   };
-  setTimeout(next, 0, 0);
+  setTimeout(next, laterFor(voicesWays), 0);
 }
+
+new IntersectionObserver(seen => { if (seen.at(-1).isIntersecting && voicesNow) renderWays(); }).observe(voicesWays);
 
 const wayCard = (s, out, fragments) => solutionCard({ name: s.name, why: s.why, steps: out.steps, fragments, key: voicesNow.key, count: 3 }, () => {
   lead.plans = out.plans.map(plan => ({ ...plan }));
@@ -2034,8 +2701,10 @@ voicesMap.addEventListener("click", e => {
   const node = e.target.closest(".vnode");
   if (!node) return;
   voiceSel = { voice: Number(node.dataset.voice), step: Number(node.dataset.step) };
-  voicesStatus.textContent = "";
+  warn("");
+  if (now) pick = { who: voiceSel.voice, at: now.score.chords[voiceSel.step].start };
   renderVoices(voicesNow.fragments, voicesNow.key);
+  drawPick();
   voicesMap.querySelector(".picked")?.focus({ preventScroll: true });
 });
 voicesMap.addEventListener("keydown", e => {
@@ -2057,9 +2726,13 @@ voicesCount.addEventListener("change", () => {
   renderWays();
 });
 voicesUndo.addEventListener("click", () => {
+  undoVoices();
+});
+function undoVoices() {
+  forget("voices");
   Object.assign(harmony, voicesPast.pop());
   voicesChanged();
-});
+}
 
 // ── Pestaña "Canción": título e intérprete → progresiones por partes ────────
 

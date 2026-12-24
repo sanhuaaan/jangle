@@ -121,6 +121,28 @@ export const setDuration = (line, i, duration) =>
 export const setRest = (line, i, rest) =>
   ({ ...line, notes: line.notes.with(i, { ...line.notes[i], rest }) });
 
+// Llevar una nota `beats` negras más tarde (o antes, en negativo) sin que las demás se muevan:
+// el hueco sale de los silencios de los lados y, si no hay, se lo quita a la que está en
+// medio. Null si no cabe, o si no se sabe cuánto duran.
+export function slideNote(line, i, beats) {
+  const notes = line.notes.map(n => ({ ...n })), note = notes[i], prev = notes[i - 1], next = notes[i + 1];
+  if (note.duration === null || (prev && prev.duration === null)) return null;
+  const take = (from, what, amount) => {
+    const rest = Math.min(from.rest, amount);
+    from.rest -= rest;
+    what.duration -= amount - rest;
+  };
+  if (beats > 0) {
+    if (next) take(next, note, beats);
+    note.rest += beats;
+  } else {
+    if (note.rest < -beats && !prev) return null;
+    take(note, prev ?? note, -beats);
+    if (next) next.rest -= beats;
+  }
+  return [note, prev].some(n => n && n.duration < 0.0625) ? null : { ...line, notes };
+}
+
 // La misma figura para todas las que no tienen: es quien escribe quien lo dice, no Jangle.
 export const fillDurations = (line, duration) =>
   ({ ...line, notes: line.notes.map(n => (n.duration === null ? { ...n, duration } : n)) });

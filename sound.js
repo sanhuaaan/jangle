@@ -48,13 +48,16 @@ export const due = (events, from, to, fresh = false) => events
 // El reproductor. `tempo` va en negras por minuto. `onChange(state)` avisa de "playing",
 // "paused" y "stopped"; la posición se pregunta (`position()`), que para pintar basta.
 export function createPlayer({ newContext = () => new AudioContext(), onChange = () => {}, every = 30 } = {}) {
-  let ctx = null, buses = null, timer = null;
+  let ctx = null, master = null, timer = null;
+  const buses = new Map(); // una salida por línea: { bus, group }
   let score = { events: [], length: 0 }, tempo = 90, state = "stopped";
   let at = 0; // dónde está parado, en negras
   let zero = 0; // en qué segundo del audio cae la negra 0
   let done = 0; // hasta dónde se ha programado
   let live = [];
-  const muted = new Set();
+  const muted = new Set(); // grupos o líneas sueltas
+  let range = null; // { from, to }: solo ese tramo
+  let loop = false;
   let solo = null;
   let jump = null; // a dónde saltar, al seguir
   let loaded = ""; // para no volver a atacar lo que suena si la partitura es la misma
@@ -63,32 +66,48 @@ export function createPlayer({ newContext = () => new AudioContext(), onChange =
   const setup = () => {
     if (ctx) return;
     ctx = newContext();
-    const master = ctx.createGain(), limiter = ctx.createDynamicsCompressor();
+    master = ctx.createGain();
+    const limiter = ctx.createDynamicsCompressor();
     master.gain.value = 0.55;
     master.connect(limiter).connect(ctx.destination);
-    buses = Object.fromEntries(Object.keys(TIMBRES).map(g => {
-      const bus = ctx.createGain();
-      bus.gain.value = muted.has(g) ? 0 : 1;
-      bus.connect(master);
-      return [g, bus];
-    }));
   };
+  const quiet = (who, group) => muted.has(group) || muted.has(who);
+  const busFor = ({ who, group }) => {
+    let x = buses.get(who);
+    if (!x) {
+      x = { bus: ctx.createGain(), group };
+      x.bus.connect(master);
+      x.bus.gain.value = quiet(who, group) ? 0 : 1;
+      buses.set(who, x);
+    } else if (x.group !== group) { // la misma voz, en otro arreglo, puede ser de dentro o de fuera
+      x.group = group;
+      x.bus.gain.value = quiet(who, group) ? 0 : 1;
+    }
+    return x.bus;
+  };
+  const end = () => Math.min(range?.to ?? Infinity, score.length);
   const seconds = beats => (beats * 60) / tempo;
   const now = () => (ctx.currentTime - zero) / seconds(1);
-  const position = () => (state === "playing" ? Math.min(score.length, Math.max(at, now())) : at);
+  const position = () => (state === "playing" ? Math.min(end(), Math.max(at, now())) : at);
   const set = next => { state = next; onChange(state); };
 
   const fill = fresh => {
     // En una pestaña tapada los temporizadores van a uno por segundo.
     const ahead = globalThis.document?.hidden ? 1.6 : 0.15;
-    const to = now() + ahead / seconds(1);
+    const to = Math.min(end(), now() + ahead / seconds(1));
     live = live.filter(x => x.end > ctx.currentTime);
     if (to > done) {
       const events = solo === null ? score.events : score.events.filter(e => e.who === solo);
-      for (const e of due(events, done, to, fresh)) live.push(strike(ctx, buses[e.group], e, Math.max(ctx.currentTime, zero + seconds(e.start)), seconds(e.duration)));
+      for (const e of due(events, done, to, fresh)) live.push(strike(ctx, busFor(e), e, Math.max(ctx.currentTime, zero + seconds(e.start)), seconds(Math.min(e.duration, end() - e.start))));
       done = to;
     }
-    if (now() >= score.length) halt("stopped", 0);
+    if (now() < end()) return;
+    if (!loop) { halt("stopped", range?.from ?? 0); return; }
+    clearInterval(timer);
+    live.forEach(x => x.stop());
+    live = [];
+    at = range?.from ?? 0;
+    start();
   };
   const halt = (next, where) => {
     clearInterval(timer);
@@ -131,25 +150,36 @@ export function createPlayer({ newContext = () => new AudioContext(), onChange =
         if (!waiting) return; // entretanto han pulsado parar
         waiting = false;
       }
-      if (at >= score.length) at = 0;
+      if (at >= end() || at < (range?.from ?? 0)) at = range?.from ?? 0;
       set("playing");
       start();
     },
     pause() { if (state === "playing") halt("paused", position()); },
-    stop() { waiting = false; halt("stopped", 0); },
-    seek(beats) { jump = Math.min(Math.max(0, beats), score.length); again(() => {}); at = state === "playing" ? at : jump; jump = null; },
+    stop() { waiting = false; range = null; halt("stopped", 0); },
+    // Solo ese tramo, o null para todo. Lo que queda a medias se corta en el borde.
+    range(next) { again(() => { range = next && next.to > next.from ? next : null; }); },
+    repeat(on) { loop = on; },
+    seek(beats) {
+      jump = Math.min(Math.max(0, beats), score.length);
+      if (range && (jump < range.from || jump >= range.to)) range = null;
+      again(() => {}); at = state === "playing" ? at : jump; jump = null;
+    },
     // Otra partitura. Si suena, sigue por el mismo sitio con las notas nuevas.
     load(next) {
-      const id = JSON.stringify([next.length, next.events]);
+      // Lo que se oye, y no dónde se toca: cambiar de digitación no corta el sonido.
+      const id = JSON.stringify([next.length, next.events.map(e => [e.who, e.group, e.midi, e.start, e.duration])]);
       if (id === loaded) return;
       loaded = id;
-      again(() => { score = next; at = Math.min(at, next.length); });
+      again(() => { score = next; at = Math.min(at, next.length); if (range?.from >= next.length) range = null; });
     },
     setTempo(next) { if (next !== tempo) again(() => { tempo = next; }); },
-    mute(group, off) {
-      if (off) muted.add(group); else muted.delete(group);
-      buses?.[group].gain.setTargetAtTime(off ? 0 : 1, ctx.currentTime, 0.01);
+    // Un grupo ("inner") o una línea (0, "melody"). Una línea calla si calla ella o su grupo.
+    mute(id, off) {
+      if (off) muted.add(id); else muted.delete(id);
+      for (const [who, { bus, group }] of buses) bus.gain.setTargetAtTime(quiet(who, group) ? 0 : 1, ctx.currentTime, 0.01);
     },
+    muted: id => muted.has(id),
+    unmute() { for (const id of [...muted]) this.mute(id, false); },
     // Una sola voz (`who`), o null para todas.
     only(who) { again(() => { solo = who; }); },
     get solo() { return solo; },

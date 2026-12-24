@@ -506,10 +506,23 @@ const RECENT = 3, RETURN = 1.3, BEAM = 40;
 // enlaces son los del motor de siempre, pero no va por bestChain: ese camino solo
 // recuerda el acorde anterior, y aquí hace falta saber los últimos para no quedarse
 // alternando dos. Haz en vez de óptimo, que tampoco hay una solución que encontrar.
+// Lo que cabe en cada fragmento no depende de los demás, y es casi todo el trabajo: se recuerda,
+// y así retocar una nota de una melodía larga solo vuelve a buscar su fragmento.
+const layers = new Map();
+function layerFor(f, key, opt, tuning) {
+  const id = JSON.stringify([f.notes.map(n => [n.midi, n.weight, n.role]), f.main.midi, f.stress, key, opt, tuning]);
+  let layer = layers.get(id);
+  if (!layer) {
+    if (layers.size > 1500) layers.clear();
+    layers.set(id, layer = proposeFor(f, key, opt, tuning, {}, 12).flatMap(c => c.voicings.slice(0, 3)));
+  }
+  return layer;
+}
+
 export function pathFor(fragments, key, opt, tuning) {
   let beam = [{ cost: 0, chain: [] }];
   for (const f of fragments) {
-    const layer = proposeFor(f, key, opt, tuning, {}, 12).flatMap(c => c.voicings.slice(0, 3));
+    const layer = layerFor(f, key, opt, tuning);
     beam = beam
       .flatMap(b => layer.map(v => ({
         chain: [...b.chain, v],
@@ -561,9 +574,33 @@ export function describe(symbol, frets, fragment, tuning) {
 // a mano, y entonces `under` es el acorde del que salió, si se sabe; `seats`, qué cuerda lleva cada voz (voices.js), o null para que se deduzca;
 // `locked`, las cuerdas que no se tocan al conducir; `shift`, cuántas negras llega tarde (o
 // antes, en negativo) cada voz, o null (score.js). `base` es la propuesta de la que
-// salió cada una, para poder comparar y volver; `lead`, lo pedido a las voces.
+// salió cada una, para poder comparar y volver; `lead`, lo pedido a las voces; y `versions`,
+// arreglos enteros guardados para comparar: { name, steps }, un paso por fragmento.
 
 export const KEY = "jangle.harmony";
+
+// Al cambiar la melodía, cada fragmento se queda con el acorde que sonaba en su sitio, aunque
+// ya no tenga las mismas notas: retocar una nota no debe tirar la armonía. `before` y `after`
+// son { line, fragments }. Una nota insertada no trae acorde de ningún sitio.
+export function carryChoices(choices, before, after) {
+  const a = before.line.notes, b = after.line.notes;
+  let head = 0, tail = 0;
+  const most = Math.min(a.length, b.length);
+  while (head < most && a[head].midi === b[head].midi) head++;
+  while (tail < most - head && a[a.length - 1 - tail].midi === b[b.length - 1 - tail].midi) tail++;
+  const from = i => (a.length === b.length || i < head ? i : i >= b.length - tail ? i - b.length + a.length : null);
+  const out = { ...choices };
+  for (const f of after.fragments) {
+    const i = from(f.start);
+    if (i === null) continue;
+    const old = before.fragments.findLast(x => x.start < i || (x.start === i && x.offset <= f.offset));
+    const c = old && choices[old.id];
+    if (!c) delete out[f.id];
+    // Partir un acorde deja el mismo a los dos lados, pero un desfase es del que llega.
+    else out[f.id] = old.start === i && old.offset === f.offset ? c : { ...c, shift: null };
+  }
+  return out;
+}
 const within = (v, lo, hi, d) => (Number.isFinite(v) && v >= lo && v <= hi ? v : d);
 
 const ints = (a, n, lo, hi) => Array.isArray(a) && (n === null || a.length === n) && a.every(x => Number.isInteger(x) && x >= lo && x <= hi);
@@ -579,7 +616,7 @@ const validChoices = choices => Object.fromEntries(Object.entries(choices ?? {})
   }]));
 
 export function parseHarmony(raw) {
-  const { opt = {}, choices, base, lead, explore } = JSON.parse(raw) ?? {};
+  const { opt = {}, choices, base, lead, explore, versions } = JSON.parse(raw) ?? {};
   return {
     opt: {
       freedom: within(opt.freedom, 0, 1, DEFAULTS.freedom),
@@ -592,6 +629,10 @@ export function parseHarmony(raw) {
     },
     choices: validChoices(choices),
     base: validChoices(base),
+    versions: (Array.isArray(versions) ? versions : []).flatMap(v => {
+      const steps = Array.isArray(v?.steps) ? Object.values(validChoices({ ...v.steps })) : [];
+      return steps.length && steps.length === v.steps.length ? [{ name: String(v.name ?? "Versión").slice(0, 60), steps }] : [];
+    }),
     explore: explore && typeof explore === "object" ? explore : {}, // y esto, counterpoint.js
     lead: lead && typeof lead === "object" ? lead : {}, // lo valida voices.js, que es quien sabe leerlo
   };
@@ -601,7 +642,7 @@ export function readHarmony(storage) {
   try {
     return parseHarmony((storage ?? globalThis.localStorage).getItem(KEY) ?? "{}");
   } catch {
-    return { opt: { ...DEFAULTS }, choices: {}, base: {}, lead: {}, explore: {} };
+    return { opt: { ...DEFAULTS }, choices: {}, base: {}, versions: [], lead: {}, explore: {} };
   }
 }
 

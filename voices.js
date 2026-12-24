@@ -658,6 +658,19 @@ export function setVoicePitch(steps, k, v, midi, tuning) {
   }));
 }
 
+// Lo mismo, pero diciendo en qué cuerda y traste: null si esa cuerda es de otra voz.
+export function placeVoice(steps, k, v, { string, fret }, tuning) {
+  const { seats } = seatsOf(steps, tuning), own = seats[k]?.[v];
+  if (own == null || (string !== own && steps[k].frets[string] >= 0)) return null;
+  const { frets, locked = [], symbol, under } = steps[k];
+  // Si la altura es la misma, el acorde sigue siendo el que era.
+  const same = tuning[own] + frets[own] === tuning[string] + fret;
+  return steps.map((s, i) => (i !== k ? { ...s, seats: seats[i] } : {
+    ...s, ...(!same && { symbol: null, under: symbol ?? under ?? null }),
+    frets: frets.with(own, -1).with(string, fret), seats: seats[i].with(v, string), locked: locked.map(x => (x === own ? string : x)),
+  }));
+}
+
 // Llevar una línea a otras alturas, nota a nota: `to(cell)` dice cuál. Null si alguna no
 // tiene dónde ponerse, que media línea movida no es la línea que se pedía.
 function mapLine(steps, v, tuning, to, from = 0) {

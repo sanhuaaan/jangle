@@ -524,13 +524,85 @@
     #melody .rhythm select, #melody-mode, #harmony-detail select { font-size: 0.85rem; padding: 0.2rem 0.45rem; border-radius: var(--radius); background: var(--panel); color: var(--text); border: var(--line) solid var(--border); }
     #melody-context .pair { display: flex; gap: 0.4rem; }
     #score { margin-top: 1.5rem; padding-top: 1rem; border-top: var(--line) solid var(--separator); }
-    #score h2 { font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent-soft); margin: 0; }
+    #score .bar h2 { font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent-soft); margin: 0; }
     #score[hidden], #transport[hidden], #score-more[hidden] { display: none; }
-    #score-grid { overflow-x: auto; margin: 0.6rem 0 0; cursor: pointer; }
+    #score-grid { overflow-x: auto; margin: 0.6rem 0 0; cursor: pointer; border-radius: var(--radius); }
+    #score .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; }
+    #score .bar h2 { margin-right: auto; }
+    #score .bar button { padding: 0.2rem 0.6rem; font-size: 0.85rem; background: var(--panel); color: var(--text); border: var(--line) solid var(--border); }
+    #score .bar button:hover { background: var(--panel-high); border-color: var(--accent); }
+    #melody.wide { position: fixed; inset: 0; z-index: 20; overflow: auto; background: var(--bg); padding: 1rem 1.5rem 0; box-sizing: border-box; animation: none; }
+    #melody.wide > :not(#score, #transport) { display: none; }
+    #melody.wide #score { margin: 0; padding: 0; border: none; min-height: calc(100vh - 7rem); }
+    #tracks { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.6rem; }
+    #tracks > span { display: inline-flex; align-items: center; border: var(--line) solid var(--border); border-left: 0.25rem solid var(--track); border-radius: var(--radius); background: var(--panel); }
+    #tracks > span:has([aria-pressed="true"].name) { border-color: var(--green); border-left-color: var(--track); background: #22302a; }
+    #tracks button { background: none; border: none; padding: 0.2rem 0.45rem; font-size: 0.8rem; color: var(--text); }
+    #tracks button:hover { background: var(--panel-high); }
+    #tracks .small { color: var(--accent-soft); font-size: 0.75rem; }
+    #tracks .small[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
+    #views { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.8rem; }
+    #views button { background: var(--panel); color: var(--text); border: var(--line) solid var(--border); padding: 0.3rem 0.8rem; font-size: 0.85rem; }
+    #views button:hover { background: var(--panel-high); border-color: var(--accent); }
+    #views button[aria-pressed="true"] { border-color: var(--green); background: #22302a; }
+    #score-panel label { font-size: 0.85rem; color: var(--muted); }
+    #score-panel { margin-top: 0.5rem; }
+    #score-panel p { margin: 0.4rem 0 0; }
+    #score-panel .cuts { font-size: 0.85rem; color: var(--muted); }
+    #score-panel h3 { font-size: 0.95rem; font-weight: 600; margin: 0.7rem 0 0; }
+    #score-panel .cuts button:first-child { margin-left: 0; }
+    #score-panel select, #score-panel input { font-size: 0.8rem; padding: 0.15rem 0.35rem; border-radius: var(--radius); background: var(--panel); color: var(--text); border: var(--line) solid var(--border); }
+    #score-panel table { border-collapse: collapse; font-size: 0.85rem; margin-top: 0.4rem; }
+    #score-panel th { text-align: left; font-weight: normal; color: var(--muted); }
+    #score-panel th, #score-panel td { padding: 0.15rem 0.9rem 0.15rem 0; }
+    #score-panel .scroll { overflow-x: auto; }
+    #score-panel .rub { color: #d98c6b; } #score-panel .color { color: var(--accent-soft); }
+    #score-panel .swatch { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 0.15rem; background: var(--track); margin-right: 0.4rem; }
+    #score-panel .strip { display: flex; gap: 0.3rem; overflow-x: auto; padding-bottom: 0.3rem; }
+    #score-panel .strip button { flex: none; background: var(--panel); border: var(--line) solid var(--border); color: var(--text); text-align: left; padding: 0.3rem 0.5rem; font-size: 0.8rem; max-width: 11rem; }
+    #score-panel .strip button[aria-pressed="true"] { border-color: var(--green); background: #22302a; }
+    #score-panel .strip small { display: block; color: var(--muted); }
+    #score-panel .hands { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+    #score-panel .hands button { background: var(--panel); border: var(--line) solid var(--border); padding: 0.3rem; color: #c8c8d8; }
+    #score-panel .hands button[aria-pressed="true"] { border-color: var(--green); }
+    #score-panel .hands svg { width: 3.2rem; height: auto; display: block; }
+    #score-status { color: var(--error); } #score-status:empty { display: none; }
+    .t-melody { --track: #e8e8f2; } .t-bass { --track: var(--muted); } .t0 { --track: var(--v0); } .t1 { --track: var(--v1); } .t2 { --track: var(--v2); }
+    .t3 { --track: var(--v3); } .t4 { --track: var(--v4); } .t5 { --track: var(--v5); }
+    #score-panel .board .track .note circle { fill: var(--track); stroke: none; }
+    #score-panel .board .track .note text { fill: #14141a; }
+    #score-panel .board .track.old { opacity: 0.4; }
+    #score-panel .board .track.here .note circle { stroke: #fff; stroke-width: 1.5; }
+    #score-panel .board .t-melody .note circle { fill: var(--panel); stroke: #e8e8f2; stroke-dasharray: 2.5 2; }
+    #score-panel .board .t-melody .note text { fill: #e8e8f2; }
+    #score-grid .octave { stroke: var(--separator); stroke-width: 0.75; }
+    #score-grid .range { fill: var(--accent); opacity: 0.13; }
+    #score-grid .link { stroke-width: 1.25; opacity: 0.8; }
+    #score-grid .link.semitone { stroke-dasharray: 2 2; stroke-width: 1.75; }
+    #score-grid .link.leap { stroke-width: 3; }
+    #score-grid .rest { stroke-width: 1; stroke-dasharray: 1 4; opacity: 0.7; }
+    #score-grid line.melody { stroke: #e8e8f2; } #score-grid line.bass { stroke: var(--muted); }
+    #score-grid line.v0 { stroke: var(--v0); } #score-grid line.v1 { stroke: var(--v1); } #score-grid line.v2 { stroke: var(--v2); }
+    #score-grid line.v3 { stroke: var(--v3); } #score-grid line.v4 { stroke: var(--v4); } #score-grid line.v5 { stroke: var(--v5); }
+    #score-grid .other { fill: none; stroke: #f0f0f8; stroke-width: 0.9; stroke-dasharray: 2 2; }
+    #score-grid .cross { fill: #ff9a70; font-weight: 700; }
+    #score-grid .now { stroke: var(--green); stroke-width: 1; stroke-dasharray: 2 2; }
+    #score-grid .gap rect { fill: var(--bg); opacity: 0.88; }
+    #score-grid .gap.rub text { fill: #ff9a70; } #score-grid .gap.color text { fill: var(--accent-soft); }
+    #score-grid .motion { fill: var(--text); pointer-events: none; } #score-grid .motion.contrary { fill: #6fc79c; font-weight: 700; }
+    #score-grid .overlay { pointer-events: none; }
+    #score-grid .dim { opacity: 0.35; }
+    /* Se atenúa la barra y no el nombre, que tiene que poder leerse. */
+    #score-grid .ev.dim { opacity: 1; }
+    #score-grid .ev.dim rect { opacity: 0.35; }
+    #score-grid .ev.dim text { fill: #fff; opacity: 0.8; }
+    #score-grid .gone { display: none; }
+    #score-grid .chordspan.picked rect { fill: #2c4a3c; }
+    #score-grid .ev.on rect { stroke: #fff; stroke-width: 1.5; }
     #score-grid svg { display: block; }
     #score-grid text { font-family: system-ui, sans-serif; fill: var(--text); }
     #score-grid .pulse { stroke: var(--separator); stroke-width: 0.75; }
-    #score-grid .bar { stroke: var(--muted); stroke-width: 1; opacity: 0.7; }
+    #score-grid .bar { stroke: var(--muted); stroke-width: 1; opacity: 0.45; }
     #score-grid .barno { fill: var(--muted); }
     #score-grid .chordspan rect { fill: var(--panel-high); }
     #score-grid .chordspan.none rect { fill: none; stroke: var(--border); stroke-dasharray: 2 3; }
@@ -546,19 +618,23 @@
     #score-grid .playhead { stroke: var(--green); stroke-width: 1.5; }
     #score-what { max-height: 16rem; overflow-y: auto; }
     #score summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); width: fit-content; margin-top: 0.5rem; }
-    #transport { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; margin-top: 1rem; padding: 0.5rem 0.7rem; background: var(--panel); border: var(--line) solid var(--border); border-radius: var(--radius); font-size: 0.85rem; color: var(--muted); }
-    #transport button { padding: 0.25rem 0.7rem; font-size: 0.85rem; }
+    #transport { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.7rem; margin-top: 1rem; padding: 0.35rem 0.6rem; background: var(--panel); border: var(--line) solid var(--border); border-radius: var(--radius); font-size: 0.8rem; color: var(--muted); }
+    #transport button { padding: 0.2rem 0.6rem; font-size: 0.8rem; }
+    /* La barra se queda abajo: lo que reciba el foco no debe quedar debajo de ella. */
+    #melody button, #melody select, #melody input { scroll-margin-bottom: 6rem; }
     #transport #play { min-width: 6.2rem; }
     #play-tempo { flex: none; width: 4rem; font-size: 0.85rem; padding: 0.15rem 0.4rem; }
     #play-groups { display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; }
-    #play-groups input, #modes input { flex: none; accent-color: var(--accent); vertical-align: middle; margin: 0 0.3rem 0 0; }
+    #play-groups input, #modes input, #play-loop { flex: none; accent-color: var(--accent); vertical-align: middle; margin: 0 0.3rem 0 0; }
     #play-groups label:has(input:disabled) { opacity: 0.45; }
     #play-where { min-width: 9rem; font-variant-numeric: tabular-nums; }
     @media (max-width: 700px) {
       #transport { gap: 0.3rem 0.5rem; padding: 0.4rem 0.5rem; font-size: 0.75rem; }
       #transport button, #play-tempo { font-size: 0.75rem; padding: 0.2rem 0.45rem; }
       #transport #play { min-width: 5rem; }
-      #play-where, #play-source { display: none; }
+      /* Aquí cada línea ya tiene su «oír» encima del dibujo. */
+      #play-where, #play-source, #play-groups, #play-all { display: none; }
+      #melody.wide { padding: 0.6rem 0.6rem 0; }
     }
     #modes > div { overflow-x: auto; }
     #modes table { border-collapse: collapse; font-size: 0.8rem; margin-top: 0.4rem; }
@@ -836,12 +912,30 @@
       <div class="field"><input id="melody-bass" placeholder="Ej.: D2:b B1:b G1:r" autocomplete="off"></div>
     </details>
     <section id="score" hidden>
-      <h2>En el tiempo</h2>
-      <div id="score-grid"></div>
-      <p class="why hint">Arriba, los acordes; en blanco, la melodía; en color, las voces de la guitarra; en gris, el bajo externo. Subrayado en
-        naranja, lo que no es del acorde. Pulsa para ir a un punto.</p>
+      <div class="bar">
+        <h2>El arreglo</h2>
+        <span class="group" role="group" aria-label="Zoom">
+          <button type="button" id="zoom-out" title="Alejar">−</button>
+          <button type="button" id="zoom-in" title="Acercar">+</button>
+          <button type="button" id="zoom-fit" title="Que quepa entero">todo</button>
+        </span>
+        <button type="button" id="score-undo">Deshacer</button>
+        <button type="button" id="score-wide" aria-pressed="false">Ampliar</button>
+      </div>
+      <div id="tracks"></div>
+      <p id="score-preview" class="why" hidden></p>
+      <div id="score-grid" tabindex="0" role="group" aria-label="El arreglo en el tiempo. Flechas a los lados, la nota anterior o la siguiente; arriba y abajo, otra línea; con mayúsculas, subir o bajar la nota"></div>
       <p id="score-note" class="why"></p>
+      <div id="views" class="choices" role="group" aria-label="Qué mirar de lo elegido"></div>
+      <div id="score-panel"></div>
+      <p id="score-status" class="why" role="status"></p>
       <details id="score-more" hidden><summary></summary><ul id="score-what" class="story"></ul></details>
+      <details id="score-legend"><summary>Cómo se lee</summary>
+        <p class="why">El tiempo va hacia la derecha y la altura hacia arriba. Arriba, los acordes; en blanco, la melodía; en color, cada voz de la
+          guitarra; en gris, el bajo externo. Lo que une dos notas dice cómo se mueve la línea: fina, un tono o una tercera; de puntos, un semitono; gruesa,
+          un salto. Una raya de puntos a media altura es un silencio, y ×, dos líneas que se cruzan. Subrayado en naranja, lo que no es del acorde.</p>
+        <p class="why">Al elegir una línea, cada marca dice cómo se mueve respecto a la melodía: ↕ al contrario, – la melodía no se mueve,
+          = en paralelo, ≈ hacia el mismo lado. Con mayúsculas, pulsar otro acorde alarga el tramo elegido.</p></details>
     </section>
     <section id="harmony" hidden>
       <h2>Armonizar</h2>
@@ -924,8 +1018,9 @@
     <div id="transport" role="group" aria-label="Reproducción" hidden>
       <button type="button" id="play">Reproducir</button>
       <button type="button" id="play-stop">Detener</button>
-      <button type="button" id="play-restart">Desde el principio</button>
-      <label><input type="number" id="play-tempo" min="20" max="300" step="1"> pulsos por minuto</label>
+      <button type="button" id="play-restart">Al principio</button>
+      <label><input type="number" id="play-tempo" min="20" max="300" step="1" title="Pulsos por minuto"> por minuto</label>
+      <label><input type="checkbox" id="play-loop">repetir</label>
       <span id="play-where"></span>
       <span id="play-groups"></span>
       <button type="button" id="play-all" class="apply" title="Que suenen todas las voces">todo</button>

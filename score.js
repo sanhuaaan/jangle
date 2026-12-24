@@ -4,17 +4,19 @@ import { degreeName } from "./identify.js";
 import { playable } from "./generate.js";
 import { linesOf, underOf, voiceName } from "./voices.js";
 import { describe } from "./harmonize.js";
-import { timeline, filled, rhythmOf, spansOf, strength, whereText, barLength, pulseOf, same, figureName } from "./time.js";
+import { timeline, filled, rhythmOf, spansOf, strength, whereText, same, figureName } from "./time.js";
 
 // La partitura: melodía, bajo y guitarra puestos en el mismo tiempo. De aquí beben el
-// dibujo, el sonido y el análisis, para que los tres hablen de lo mismo.
+// dibujo (arrange.js), el sonido y el análisis, para que los tres hablen de lo mismo.
 //
-//   events  [{ who, group, midi, start, duration, assumed }]
-//   chords  [{ start, duration, step, name, s }]
+//   events  [{ who, group, midi, start, duration, assumed, index | cells }]
+//   chords  [{ start, duration, step, name, s, midis }]
 //
 // `who` es "melody", "bass" o el número de una voz de guitarra; `group`, lo que se puede
 // callar por separado. Una voz que se queda en su sitio al cambiar el acorde es UNA nota
-// larga, no dos: es lo que hace que un pedal o un retardo lo sean.
+// larga, no dos: es lo que hace que un pedal o un retardo lo sean. Cada nota dice de dónde
+// sale, para poder volver a ella: `index` en la melodía o el bajo, y en la guitarra `cells`,
+// { step, string, fret } por cada acorde que atraviesa.
 
 export const GROUPS = { melody: "melodía", bass: "bajo externo", inner: "voces interiores", outer: "voces de fuera" };
 
@@ -26,13 +28,14 @@ const shiftAt = (steps, spans, k, v) => {
   return d > 0 ? (d < spans[k].duration ? d : 0) : -d < spans[k - 1].duration ? d : 0;
 };
 
+const cellOf = ({ string, fret }, step) => ({ step, string, fret });
 function guitarEvents(steps, spans, tuning) {
   // Con huecos sin acorde no hay líneas que seguir: cada acorde suena por su cuenta.
   if (steps.some(s => !s)) {
     return steps.flatMap((s, k) => {
       if (!s) return [];
       const { lines, n } = linesOf([s], tuning);
-      return lines.map(([c], v) => ({ who: v, group: v && v < n - 1 ? "inner" : "outer", midi: c.midi, ...spans[k] }));
+      return lines.map(([c], v) => ({ who: v, group: v && v < n - 1 ? "inner" : "outer", midi: c.midi, ...spans[k], cells: [cellOf(c, k)] }));
     });
   }
   const { lines, n } = linesOf(steps, tuning);
@@ -41,10 +44,10 @@ function guitarEvents(steps, spans, tuning) {
     line.forEach((c, k) => {
       if (!c) return;
       const last = out.at(-1), end = spans[k].start + spans[k].duration;
-      if (last && !c.gap && c.still) { last.end = end; return; }
+      if (last && !c.gap && c.still) { last.end = end; last.cells.push(cellOf(c, k)); return; }
       const start = spans[k].start + (last && !c.gap ? shiftAt(steps, spans, k, v) : 0);
       if (last && !c.gap) last.end = start;
-      out.push({ who: v, group: v && v < n - 1 ? "inner" : "outer", midi: c.midi, start, end });
+      out.push({ who: v, group: v && v < n - 1 ? "inner" : "outer", midi: c.midi, start, end, cells: [cellOf(c, k)] });
     });
     return out.map(({ end, ...e }) => ({ ...e, duration: end - e.start }));
   });
@@ -58,7 +61,7 @@ function bassEvents(bass, melody, spans) {
   const at = own ? null : bass.notes.length === spans.length ? spans
     : bass.notes.length === melody.length ? melody : null;
   return (at ? bass.notes.map((n, i) => ({ ...n, start: at[i].start, duration: at[i].duration })) : timeline(filled(bass)))
-    .map(n => ({ who: "bass", group: "bass", midi: n.midi, start: n.start, duration: n.duration, assumed: !own }));
+    .map((n, index) => ({ who: "bass", group: "bass", index, midi: n.midi, start: n.start, duration: n.duration, assumed: !own }));
 }
 
 // `steps` son los acordes elegidos, uno por fragmento, con null donde no hay.
@@ -73,10 +76,10 @@ export function scoreOf({ piece, fragments, steps = [], tuning }) {
   ];
   const chords = spans.map((span, k) => {
     const step = steps[k];
-    if (!step) return { ...span, step: k, name: null, s: null };
+    if (!step) return { ...span, step: k, name: null, s: null, midis: [] };
     const d = describe(step.symbol, step.frets, fragments[k], tuning);
     // Sin saber de qué acorde salió, el acorde es lo que suena.
-    return { ...span, step: k, name: d.symbol, s: underOf(step, tuning) ?? { symbol: d.symbol, root: null, chromas: [...d.pcs] } };
+    return { ...span, step: k, name: d.symbol, midis: d.midis, s: underOf(step, tuning) ?? { symbol: d.symbol, root: null, chromas: [...d.pcs] } };
   });
   return {
     events, chords, meter: piece.meter,
@@ -161,42 +164,4 @@ export function shiftTrouble(steps, k, v, tuning) {
   const rest = chord.frets.with(own.string, -1);
   if (rest[guest.string] >= 0) return `la ${6 - guest.string}ª cuerda ya la usa otra voz`;
   return playable(rest.with(guest.string, guest.fret)) ? null : "la mano no llega a las dos cosas";
-}
-
-// ── Dibujo ──────────────────────────────────────────────────────────────────
-
-// La cuadrícula: tiempo hacia la derecha, altura hacia arriba, compases, y los acordes en una
-// banda encima. Las notas supuestas van a trazos. `what` son los happenings: cada tramo ajeno
-// al acorde se raya encima de su nota.
-export function gridSvg({ events, chords, meter, length }, { what = [], selected = null } = {}) {
-  const PX = Math.max(24, Math.min(56, 900 / length)), ROW = 9, TOP = 40, X0 = 8;
-  const hi = Math.max(...events.map(e => e.midi)), lo = Math.min(...events.map(e => e.midi));
-  const x = t => X0 + t * PX, y = midi => TOP + 8 + (hi - midi) * ROW;
-  const W = x(length) + 8, H = y(lo) + ROW + 8;
-  const r = v => Math.round(v * 10) / 10;
-  const el = [`<svg viewBox="0 0 ${r(W)} ${H}" width="${r(W)}" height="${H}" data-px="${PX}" data-x0="${X0}" xmlns="http://www.w3.org/2000/svg">`];
-  const pulse = pulseOf(meter);
-  for (let t = 0; t <= length + 1e-6; t += pulse) {
-    const bar = meter && strength(t, meter) === 3;
-    el.push(`<line class="${bar ? "bar" : "pulse"}" x1="${r(x(t))}" y1="${bar ? 12 : TOP}" x2="${r(x(t))}" y2="${H}"/>`);
-    if (bar && t < length - 1e-6) el.push(`<text class="barno" x="${r(x(t) + 3)}" y="10" font-size="8">${Math.round(t / barLength(meter)) + 1}</text>`);
-  }
-  for (const c of chords) {
-    el.push(`<g class="chordspan${c.name ? "" : " none"}" data-step="${c.step}"><title>${c.name ?? "sin acorde"}, ${figureName(c.duration)}</title>`
-      + `<rect x="${r(x(c.start) + 1)}" y="15" width="${r(c.duration * PX - 2)}" height="18" rx="3"/>`
-      + `<text x="${r(x(c.start) + 5)}" y="27.5" font-size="10">${c.name && c.duration * PX > c.name.length * 6 + 6 ? c.name : c.name ? "·" : ""}</text></g>`);
-  }
-  for (const e of events) {
-    const cls = typeof e.who === "number" ? `v${e.who}` : e.who;
-    const w = e.duration * PX - 1.5;
-    el.push(`<g class="ev ${cls}${e.assumed ? " assumed" : ""}${e.who === "melody" && e.index === selected ? " picked" : ""}"${e.who === "melody" ? ` data-note="${e.index}"` : ""}>`
-      + `<title>${pitchName(e.midi)} · ${e.assumed ? "duración supuesta" : figureName(e.duration)} · ${whereText(e.start, meter)}</title>`
-      + `<rect x="${r(x(e.start))}" y="${y(e.midi)}" width="${r(Math.max(2, w))}" height="${ROW - 1}" rx="2"/>`
-      + `${w > 20 ? `<text x="${r(x(e.start) + 3)}" y="${y(e.midi) + 7}" font-size="7.5">${pitchName(e.midi)}</text>` : ""}</g>`);
-  }
-  for (const h of what) {
-    if (h.kind !== "change") el.push(`<rect class="odd" x="${r(x(h.at))}" y="${y(h.midi) + ROW - 1.5}" width="${r((h.until - h.at) * PX - 1.5)}" height="2.5"><title>${HAPPENINGS[h.kind]}</title></rect>`);
-  }
-  el.push(`<line class="playhead" x1="${X0}" y1="0" x2="${X0}" y2="${H}"/></svg>`);
-  return el.join("");
 }

@@ -377,6 +377,25 @@ tomar prestado de él.
 Cada acorde dice de dónde viene: del modo, prestado (y de cuáles: casi nunca es de uno solo), dominante de fuera, cromático si no cabe en
 ninguno, y si su función es ambigua: sin tercera, simétrico, o válido como dominante y como prestado. Lo lejano cuesta más que lo cercano.
 
+### El arreglo entero
+
+Una sola vista con todas las líneas en el tiempo: melodía, cada voz de la guitarra, bajo externo y los acordes encima. Lo que une dos notas
+dice cómo se mueve la línea (de puntos, un semitono; gruesa, un salto); se marcan los silencios, los cruces y los pedales. Se acerca, se aleja, o se
+**amplía** a toda la ventana. De cada línea se decide aparte si se ve y si se oye.
+
+Elegir una nota, un acorde o una línea vale para todo lo demás: es **una sola selección** (`pick`, una línea y un momento). Debajo del dibujo se mira de tres
+maneras, y mientras suena, el mástil y la armonía siguen al cursor:
+
+- **Líneas**: qué suena con esa nota, a qué distancia real está cada una y qué hace después; y ahí mismo se edita. Llevar una nota antes o después no mueve las demás.
+- **Guitarra**: el acorde en el mástil, cada nota del color de su voz, con el recorrido de la elegida y las otras digitaciones. Pulsar un traste dice qué voz pasa por él y cuándo.
+- **Armonía**: la sucesión de acordes, de dónde viene cada uno, qué se queda, qué entra, qué roza y en qué acaba.
+
+**Comparar** enfrenta lo que se ve con otra versión: la de partida, las guardadas, los recorridos y lo explorado. Las notas que no coinciden salen a trazos, y se cuenta
+qué cambia en acordes, voces, registro y mano. Ninguna sale como la buena.
+
+`arrange.js` lee y dibuja una partitura ya hecha (`score.js`): no busca nada. Por eso elegir no recalcula el arreglo, y ocultar o atenuar una línea es poner una clase. Retocar
+la melodía conserva los acordes que había (`carryChoices`), y los recorridos recuerdan lo que cabe en cada fragmento, así que solo se vuelve a buscar el que ha cambiado.
+
 ## Mapa de voces: qué se queda y qué se mueve
 
 Debajo de cada arreglo de Cejilla y Afinaciones —y arriba, para la progresión tal
