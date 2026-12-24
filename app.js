@@ -17,11 +17,12 @@ import {
   insertNotes, removeNote, moveNote, setPitch, setDuration, setChange, shiftNote, pitchName,
 } from "./melody.js";
 import {
-  APPROACHES, REGISTERS, ROLES, keyOf, fragmentsOf, proposeFor, pathFor, describe, readHarmony, writeHarmony,
+  APPROACHES, REGISTERS, ROLES, keyOf, fragmentsOf, proposeFor, pathFor, describe, readHarmony, writeHarmony, SOURCES,
 } from "./harmonize.js";
 import { voicingOf, playable } from "./generate.js";
+import { PROFILES, COLUMNS, readExplore, explore, distance, storyOf, highlights, compareRow } from "./counterpoint.js";
 import {
-  BEHAVIORS, WEIGHTS, STRATEGIES, MOTIONS, voiceName, linesOf, seatsOf, against, report, makePlan, readLead, bassFor, conduct, strategy,
+  BEHAVIORS, WEIGHTS, STRATEGIES, MOTIONS, NOTE_ROLES, cellRoles, shiftLine, invertLine, conductVoice, voiceName, linesOf, seatsOf, against, report, makePlan, readLead, bassFor, conduct, strategy,
   setVoicePitch, swapVoices, toggleLock, fingerings, contourSvg,
 } from "./voices.js";
 
@@ -1165,6 +1166,7 @@ function renderHarmony() {
 
   renderFragment(fragments, key);
 
+  renderExplore(fragments, key);
   renderVoices(fragments, key);
 
   // Los recorridos tardan más: se pintan de uno en uno, cediendo el hilo, y solo si
@@ -1338,7 +1340,7 @@ harmonyBoard.addEventListener("click", e => {
   const s = Number(cell.dataset.string), fret = Number(cell.dataset.fret);
   const frets = c.frets.with(s, c.frets[s] === fret ? -1 : fret);
   if (frets.every(x => x < 0)) delete harmony.choices[f.id];
-  else harmony.choices[f.id] = { ...c, symbol: null, frets, seats: null, locked: c.locked.filter(x => frets[x] >= 0) };
+  else harmony.choices[f.id] = { ...c, symbol: null, under: c.symbol ?? c.under, frets, seats: null, locked: c.locked.filter(x => frets[x] >= 0) };
   voicesPast = [];
   harmonyPicked();
 });
@@ -1347,6 +1349,117 @@ document.querySelector("#harmony-drop").addEventListener("click", () => {
   if (f) delete harmony.choices[f.id];
   harmonyPicked();
 });
+
+// ── Explorar: acordes y líneas a la vez ─────────────────────────────────────
+// Los perfiles, la búsqueda y las frases son de counterpoint.js. Se busca al pedirlo, y
+// no a cada cambio: son varias secuencias enteras.
+
+const exploreProfiles = document.querySelector("#explore-profiles");
+const exploreWhy = document.querySelector("#explore-why");
+const exploreTune = document.querySelector("#explore-tune");
+const exploreSources = document.querySelector("#explore-sources");
+const exploreWeights = document.querySelector("#explore-weights");
+const exploreStatus = document.querySelector("#explore-status");
+const exploreTable = document.querySelector("#explore-table");
+const exploreList = document.querySelector("#explore-list");
+let exploring = readExplore(harmony.explore);
+let exploreNow = null; // de qué depende la búsqueda
+let exploreRun = 0;
+
+const exploreChanged = () => {
+  harmony.explore = exploring;
+  saveHarmony();
+  renderHarmony();
+};
+
+function renderExplore(fragments, key) {
+  const { opt } = harmony;
+  const profile = PROFILES.find(x => x.id === exploring.profile);
+  exploreProfiles.replaceChildren(...[null, ...PROFILES].map(x => {
+    const b = el("button", { type: "button", textContent: x?.name ?? "Uno de cada" });
+    b.setAttribute("aria-pressed", x === (profile ?? null));
+    b.addEventListener("click", () => { exploring = readExplore({ profile: x?.id }); exploreChanged(); });
+    return b;
+  }));
+  exploreWhy.textContent = profile?.why ?? "Una armonización convencional y una de cada perfil, para oír la misma melodía de maneras que no se parecen.";
+  const bass = bassFor(piece, fragments);
+  exploreTune.hidden = !profile;
+  if (profile) {
+    exploreSources.replaceChildren(...Object.entries(SOURCES).map(([id, name]) => {
+      const label = el("label"), box = el("input", { type: "checkbox", checked: exploring.sources.includes(id) });
+      box.addEventListener("change", () => {
+        exploring.sources = Object.keys(SOURCES).filter(s => (s === id ? box.checked : exploring.sources.includes(s)));
+        exploreChanged();
+      });
+      label.append(box, name);
+      return label;
+    }));
+    exploreWeights.replaceChildren(...weightSliders(exploring.weights, k => k !== "bass" || bass, exploreChanged));
+  }
+  // Si hay notas fijadas en Las voces, mandan también aquí.
+  const chosen = fragments.map(chosenFor);
+  const steps = chosen.some(c => c?.locked.length) ? chosen : null;
+  const about = JSON.stringify([fragments.map(f => f.id), key, opt.density, opt.register, tuning.midis, bass, exploring, steps?.map(c => c?.locked.length ? [c.frets, c.locked] : 0)]);
+  const stale = exploreNow && exploreNow.about !== about;
+  exploreNow = { about, fragments, key, steps, bass, short: fragments.length < 2 };
+  if (!stale) return;
+  exploreRun++;
+  if (exploreList.children.length) exploreStatus.textContent = "Ha cambiado lo que se pide: vuelve a explorar.";
+  exploreList.replaceChildren();
+  exploreTable.replaceChildren();
+}
+
+function runExplore() {
+  const { fragments, key, steps, bass, short } = exploreNow;
+  const run = ++exploreRun, midis = tuning.midis;
+  exploreList.replaceChildren();
+  exploreTable.replaceChildren();
+  if (short) { exploreStatus.textContent = "Hacen falta al menos dos fragmentos para que haya movimiento."; return; }
+  exploreStatus.textContent = "Buscando…";
+  const search = explore({ fragments, key, opt: harmony.opt, tuning: midis, bass, steps, ...exploring });
+  const rows = [];
+  let dropped = 0;
+  const next = () => {
+    if (run !== exploreRun) return;
+    const { value: out, done } = search.next();
+    if (done) {
+      exploreStatus.textContent = !rows.length ? "No sale ninguna en esta afinación con esas voces. Prueba con otro número de notas."
+        : dropped ? `${plural(dropped, "idea no ha dado", "ideas no han dado")} nada, o nada distinto de lo que ya hay.` : "";
+      return;
+    }
+    if (out) {
+      const name = exploring.profile ? out.idea.name : out.profile.name;
+      rows.push([name, compareRow(out.steps, { fragments, key, tuning: midis })]);
+      exploreList.append(solutionCard({ name, why: exploring.profile ? "" : `${out.profile.why} Se ha pedido: ${out.idea.name.toLowerCase()}.`, steps: out.steps, fragments, key, count: 6 }, () => {
+        // Se sigue conduciendo con lo mismo que la ha hecho.
+        lead = { plans: out.plans.map(plan => ({ ...plan })), weights: { ...out.weights } };
+        leadChanged();
+        voiceSel = null;
+        setSteps(out.steps, { fragments, fresh: true });
+        document.querySelector("#voices-title").scrollIntoView({ block: "start" });
+      }));
+      renderExploreTable(rows);
+    } else dropped++;
+    setTimeout(next, 0);
+  };
+  setTimeout(next, 0);
+}
+
+// Lo que se oye y lo que hace la mano, en columnas y sin sumar: qué compensa lo decides tú.
+function renderExploreTable(rows) {
+  const columns = [...Object.entries(COLUMNS.music), ...Object.entries(COLUMNS.hand)];
+  const table = el("table"), groups = el("tr"), names = el("tr");
+  groups.append(el("td"), el("th", { textContent: "se oye", colSpan: Object.keys(COLUMNS.music).length, scope: "colgroup" }), el("th", { textContent: "en la mano", colSpan: Object.keys(COLUMNS.hand).length, scope: "colgroup" }));
+  names.append(el("td"), ...columns.map(([, textContent]) => el("th", { textContent, scope: "col" })));
+  table.append(groups, names, ...rows.map(([name, values]) => {
+    const tr = el("tr");
+    tr.append(el("th", { textContent: name, scope: "row" }), ...columns.map(([k]) => el("td", { textContent: values[k] })));
+    return tr;
+  }));
+  exploreTable.replaceChildren(table);
+}
+document.querySelector("#explore-run").addEventListener("click", runExplore);
+document.querySelector("#explore-reset").addEventListener("click", () => { exploring = readExplore({ profile: exploring.profile }); exploreChanged(); });
 
 // ── Voces: qué línea hace cada nota de la guitarra ──────────────────────────
 // Con todos los fragmentos elegidos, la secuencia se lee en horizontal. La identidad de
@@ -1369,7 +1482,7 @@ const voicesUndo = document.querySelector("#voices-undo");
 
 let lead = readLead(harmony.lead);
 let voiceSel = null; // { voice, step }
-let voicesPast = []; // lo elegido antes de cada cambio
+let voicesPast = []; // { choices, base } antes de cada cambio
 let voicesNow = null; // lo que hay pintado, para los gestos
 
 const button = (textContent, title, onclick) => {
@@ -1412,6 +1525,7 @@ function renderVoices(fragments, key) {
   });
   voicesMap.innerHTML = contourSvg(map.lines, heads, {
     sel: voiceSel,
+    roles: cellRoles(map.lines, steps, midis),
     outside: [{ cls: "melody", midis: melody }, ...(bass ? [{ cls: "bass", midis: bass }] : [])],
   });
   renderVoiceCell();
@@ -1421,14 +1535,18 @@ function renderVoices(fragments, key) {
 }
 
 // Escribir una secuencia nueva: se puede deshacer, y la propuesta de partida no se toca.
-function setSteps(next) {
+// Con `fresh`, sí: es una solución nueva entera, y pasa a ser ella la de partida.
+function setSteps(next, { fragments = voicesNow.fragments, fresh = false } = {}) {
   if (!next) return;
-  voicesPast.push(harmony.choices);
+  voicesPast.push({ choices: harmony.choices, base: harmony.base });
   harmony.choices = { ...harmony.choices };
-  voicesNow.fragments.forEach((f, i) => {
-    const { symbol, frets, seats = null, locked = [] } = next[i];
-    harmony.base[f.id] ??= voicesNow.base[i];
-    harmony.choices[f.id] = { symbol, frets, seats, locked, tuning: [...tuning.midis] };
+  harmony.base = { ...harmony.base };
+  fragments.forEach((f, i) => {
+    const { symbol, under = null, frets, seats = null, locked = [] } = next[i];
+    const c = { symbol, under: symbol ?? under, frets, seats, locked, tuning: [...tuning.midis] };
+    harmony.choices[f.id] = c;
+    if (fresh) harmony.base[f.id] = c;
+    else harmony.base[f.id] ??= voicesNow.base[i];
   });
   voicesStatus.textContent = "";
   voicesChanged();
@@ -1451,7 +1569,7 @@ function renderVoiceCell() {
   const move = d => {
     const next = setVoicePitch(steps, k, v, c.midi + d, midis);
     if (next) setSteps(next);
-    else voicesStatus.textContent = `${pitchName(c.midi + d)} no está en este mástil.`;
+    else voicesStatus.textContent = `${pitchName(c.midi + d)} no tiene dónde ponerse en este mástil sin quitar otra nota.`;
   };
   const title = el("p", { className: "head" });
   title.append(el("strong", { className: `v${v}`, textContent: `${voiceName(v, map.n)}, ${pitchName(c.midi)}` }),
@@ -1484,7 +1602,19 @@ function renderVoiceCell() {
     voiceSel = { voice: u, step: k };
     setSteps(swapVoices(steps, k, v, u, midis));
   });
-  acts.append(" ", swap, " ", button("cerrar", "Dejar de mirar esta voz", () => { voiceSel = null; renderHarmony(); }));
+  // La línea entera, con su dibujo: a otra altura o vuelta del revés.
+  const whole = el("select", { title: "Mueve todas las notas de esta voz a la vez" });
+  const shifts = [["", "la línea…"], ["-1,0", "entera, un semitono abajo"], ["1,0", "entera, un semitono arriba"], ["-12,0", "entera, una octava abajo"], ["12,0", "entera, una octava arriba"],
+    ...(k ? [[`-1,${k}`, "desde aquí, un semitono abajo"], [`1,${k}`, "desde aquí, un semitono arriba"]] : []), ["flip", "del revés: donde sube, que baje"]];
+  whole.append(...shifts.map(([value, textContent]) => el("option", { value, textContent })));
+  whole.addEventListener("change", () => {
+    const next = whole.value === "flip" ? invertLine(steps, v, midis) : shiftLine(steps, v, ...(([d, from]) => [Number(d), midis, Number(from)])(whole.value.split(",")));
+    if (next) setSteps(next);
+    else { voicesStatus.textContent = "Alguna nota de la línea no tiene dónde ponerse sin quitar otra: se queda como estaba."; whole.value = ""; }
+  });
+  const role = cellRoles(map.lines, steps, midis)[v][k];
+  if (role) title.append(` · ${NOTE_ROLES[role]}, no es de ${steps[k].symbol ?? steps[k].under}`);
+  acts.append(" ", swap, " ", whole, " ", button("cerrar", "Dejar de mirar esta voz", () => { voiceSel = null; renderHarmony(); }));
   voicesCell.append(title, acts);
 
   // La línea frente a la melodía, y en el mástil.
@@ -1526,6 +1656,7 @@ function reportText(r) {
       `${plural(m.moved, "semitono", "semitonos")} de movimiento en total`,
       some(m.held, "nota que se queda", "notas que se quedan"), some(m.chromatic, "paso de semitono", "pasos de semitono"),
       some(m.leaps, "salto", "saltos"), some(m.contrary, "movimiento contrario a la melodía", "movimientos contrarios a la melodía"),
+      some(m.parallel, "movimiento en paralelo", "movimientos en paralelo"), some(m.suspended, "retardo", "retardos"), some(m.anticipated, "anticipación", "anticipaciones"),
       some(m.crossed, "cruce", "cruces"), some(m.rubs, "roce con la melodía", "roces con la melodía"),
       some(m.resolved, "tensión que se resuelve", "tensiones que se resuelven"),
     ]],
@@ -1550,6 +1681,13 @@ function linesText(steps) {
   return box;
 }
 
+// Qué pasa ahí, en frases: las saca counterpoint.js de las notas, así que al retocar cambian.
+function storyList(steps, { fragments, key }, count = 5) {
+  const ul = el("ul", { className: "story" });
+  ul.append(...highlights(storyOf(steps, { fragments, key, tuning: tuning.midis }), count).map(x => el("li", { textContent: x.text })));
+  return ul;
+}
+
 const sameFrets = (a, b) => a.every((s, i) => s.frets.join() === b[i].frets.join());
 
 function renderCompare() {
@@ -1558,7 +1696,7 @@ function renderCompare() {
     const li = el("li");
     const head = el("p", { className: "head" });
     head.append(name, ...extra);
-    li.append(head, linesText(list), ...reportText(report(list, tuning.midis, melody)));
+    li.append(head, linesText(list), storyList(list, voicesNow), ...reportText(report(list, tuning.midis, melody)));
     return li;
   };
   const changed = !sameFrets(steps, base);
@@ -1603,20 +1741,28 @@ function renderPlans() {
       const mine = plan.note !== null && !open.some(([m]) => m === plan.note) ? [[plan.note, pitchName(plan.note)]] : [];
       li.append(" ", pick(plan.note ?? "", [["", "la nota con la que empiece"], ...mine, ...open], x => { plans[v] = { ...plan, note: x === "" ? null : Number(x) }; }, "Qué nota"));
     }
+    li.append(" ", button("mover solo esta", `Conducir la ${voiceName(v, n)} y dejar las demás como están`.replace("la bajo", "el bajo"), () => {
+      const out = conductVoice(v, { ...leadArgs(), plans });
+      if (out && !sameFrets(out.steps, voicesNow.steps)) setSteps(out.steps);
+      else voicesStatus.textContent = out ? "Con los demás acordes quietos, no encuentra nada mejor para esa voz." : "No sale moviendo solo esa voz: hacen falta las mismas voces en todos los acordes, y tantas como filas hay aquí.";
+    }));
     return li;
   }));
-  voicesWeights.replaceChildren(...Object.entries(WEIGHTS).filter(([k]) => k !== "bass" || voicesNow?.bass).map(([k, w]) => {
-    const label = el("label", { textContent: w.name });
-    const range = el("input", { type: "range", min: 0, max: 100, step: 5, value: weights[k] * 100 });
-    range.addEventListener("change", () => { weights[k] = range.value / 100; leadChanged(); renderWays(); });
-    label.append(range);
-    return label;
-  }));
+  // Los acordes ya están puestos: lo que pesa al buscarlos no pinta nada aquí.
+  voicesWeights.replaceChildren(...weightSliders(weights, k => !WEIGHTS[k].search && (k !== "bass" || voicesNow?.bass), () => { leadChanged(); renderWays(); }));
 }
+
+const weightSliders = (weights, shown, changed) => Object.entries(WEIGHTS).filter(([k]) => shown(k)).map(([k, w]) => {
+  const label = el("label", { textContent: w.name });
+  const range = el("input", { type: "range", min: 0, max: 100, step: 5, value: weights[k] * 100 });
+  range.addEventListener("change", () => { weights[k] = range.value / 100; changed(); });
+  label.append(range);
+  return label;
+});
 
 // Lo que se conduce es la armonización de partida, con lo que se haya fijado a mano.
 const leadArgs = () => ({
-  steps: voicesNow.steps.map((s, i) => ({ ...s, symbol: voicesNow.base[i].symbol ?? describe(null, voicesNow.base[i].frets, voicesNow.fragments[i], tuning.midis).symbol })),
+  steps: voicesNow.steps.map((s, i) => ({ ...s, symbol: voicesNow.base[i].symbol ?? voicesNow.base[i].under ?? describe(null, voicesNow.base[i].frets, voicesNow.fragments[i], tuning.midis).symbol })),
   fragments: voicesNow.fragments, weights: lead.weights, opt: harmony.opt, tuning: tuning.midis, bass: voicesNow.bass,
 });
 
@@ -1638,34 +1784,40 @@ function renderWays() {
   const run = ++waysRun;
   const args = leadArgs();
   if (!locks) args.steps = args.steps.map((s, i) => ({ ...base[i], symbol: s.symbol }));
-  const cards = [];
+  // Una manera que apenas se distingue de la partida o de otra ya puesta no ayuda a comparar.
+  const cards = [], known = [base];
   if (!voicesWays.children.length) voicesWays.replaceChildren(p("why", "Buscando maneras…"));
   const next = i => {
     if (run !== waysRun || !voicesNow) return;
     if (i === STRATEGIES.length) {
-      voicesWays.replaceChildren(...(cards.length ? cards : [p("why", `Con ${n} voces no sale ninguna en estos acordes: prueba con otro número.`)]));
+      voicesWays.replaceChildren(...(cards.length ? cards : [p("why", known.length > 1 ? "Con estos acordes todas salen casi como la de partida." : `Con ${n} voces no sale ninguna en estos acordes: prueba con otro número.`)]));
       return;
     }
     const out = strategy(STRATEGIES[i], n, args);
-    if (out) cards.push(wayCard(STRATEGIES[i], out, fragments));
+    if (out && known.every(x => distance(x, out.steps, tuning.midis) > 0.1)) cards.push(wayCard(STRATEGIES[i], out, fragments));
+    if (out) known.push(out.steps);
     setTimeout(next, 0, i + 1);
   };
   setTimeout(next, 0, 0);
 }
 
-function wayCard(s, out, fragments) {
+const wayCard = (s, out, fragments) => solutionCard({ name: s.name, why: s.why, steps: out.steps, fragments, key: voicesNow.key, count: 3 }, () => {
+  lead.plans = out.plans.map(plan => ({ ...plan }));
+  leadChanged();
+  setSteps(out.steps);
+});
+
+// Una secuencia entera para comparar: diagramas, líneas, qué pasa en ella y los números.
+function solutionCard({ name, why, steps, fragments, key, count }, pick) {
   const li = el("li");
   const head = el("p", { className: "head" });
-  head.append(s.name, " ", button("elegir", `Conducir así: ${s.name.toLowerCase()}`, () => {
-    lead.plans = out.plans.map(plan => ({ ...plan }));
-    leadChanged();
-    setSteps(out.steps);
-  }));
-  const chart = out.steps.map((x, i) => {
+  head.append(name, " ", button("elegir", `Poner esta: ${name.toLowerCase()}`, pick));
+  const chart = steps.map((x, i) => {
     const d = describe(x.symbol, x.frets, fragments[i], tuning.midis);
     return { ...x, sounding: d.symbol, changed: x.altered, joint: d.joint };
   });
-  li.append(head, p("why", s.why), chartOf(chart, { midis: tuning.midis, under: x => `suena ${x.joint}` }), linesText(out.steps), ...reportText(report(out.steps, tuning.midis, voicesNow.melody)));
+  li.append(head, p("why", why), chartOf(chart, { midis: tuning.midis, under: x => (x.altered ? `sobre ${x.under}` : `suena ${x.joint}`) }), linesText(steps),
+    storyList(steps, { fragments, key }, count), ...reportText(report(steps, tuning.midis, fragments.map(f => f.main.midi))));
   return li;
 }
 
@@ -1696,7 +1848,7 @@ voicesCount.addEventListener("change", () => {
   renderWays();
 });
 voicesUndo.addEventListener("click", () => {
-  harmony.choices = voicesPast.pop();
+  Object.assign(harmony, voicesPast.pop());
   voicesChanged();
 });
 

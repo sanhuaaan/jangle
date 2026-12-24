@@ -329,6 +329,25 @@ Debajo salen cinco maneras de conducir los mismos acordes, con lo que se oye y l
 mano se puede mover una nota, fijarla para que no se toque, tocar las mismas notas en otras cuerdas, comparar con la propuesta de
 partida, volver a ella y deshacer.
 
+### Explorar líneas y acordes a la vez
+
+Los recorridos eligen acordes sin mirar las voces, y *Conducir* mueve las voces de unos acordes ya puestos. Aquí se deciden **las dos
+cosas juntas**, sobre la melodía entera. No es otro motor: `conduct` admite varios acordes por paso (`optionsAt`) y el haz elige a
+la vez acorde, digitación y qué voz va en cada cuerda. `counterpoint.js` pone lo que se pide y cuenta lo que sale.
+
+Cinco **perfiles** —suave, cromático, contrario, pedales, libre— cambian los pesos, de dónde pueden venir los acordes (prestados, dominantes
+secundarios, sustitutos de tritono, disminuidos de paso, cromáticos, sin tercera, por cuartas) y lo que se pide a cada voz. *Uno de cada*
+los enfrenta entre sí y con una armonización convencional; con uno elegido salen varias ideas suyas, y todo se puede ajustar. A cada búsqueda
+se le dicen las soluciones anteriores para que no las repita, y la que aun así se parece demasiado se descarta.
+
+Las voces pueden además ir en paralelo, acercarse, alejarse, **retardar** (quedarse en una nota del acorde anterior y caer después) y
+**anticipar** (tocar ya una del siguiente). Para eso cada paso recuerda el acorde del que salió (`under`), aunque una voz lo haya
+alterado. Las notas ajenas llevan un ◆ en el dibujo. Un retardo dura aquí un acorde entero: se lee en la secuencia de cambios, no en el compás.
+
+**Las frases salen de las notas**, no de lo que se pidió: `storyOf` mira el resultado, y por eso cambian al retocar. La tabla compara lo que
+se oye y lo que hace la mano en columnas separadas, sin sumar. Lo elegido pasa a *Las voces*, donde una línea entera se puede mover, darle la vuelta o
+conducir ella sola.
+
 ## Mapa de voces: qué se queda y qué se mueve
 
 Debajo de cada arreglo de Cejilla y Afinaciones —y arriba, para la progresión tal

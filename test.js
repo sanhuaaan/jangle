@@ -25,8 +25,10 @@ import {
 } from "./harmonize.js";
 import {
   BEHAVIORS, STRATEGIES, seatsOf, linesOf, motion, against, report, makePlan, defaultWeights, readLead, bassFor, conduct, strategy,
-  setVoicePitch, swapVoices, toggleLock, fingerings, contourSvg,
+  setVoicePitch, swapVoices, toggleLock, fingerings, contourSvg, cellRoles, shiftLine, invertLine, conductVoice,
 } from "./voices.js";
+import { PROFILES, explore, distance, storyOf, highlights, compareRow, readExplore, weightsOf } from "./counterpoint.js";
+import { originOf, relationOf, structureOf, optionsAt, SOURCES } from "./harmonize.js";
 import {
   signature, fingerprint, windows, shardFor, search, song, whereSounds, withoutEdition, score,
 } from "./archived/catalog.js";
@@ -1654,15 +1656,15 @@ test("armonizar: retocado a mano se llama como lo que suena", () => {
 test("armonizar: lo elegido se guarda aparte y se lee con cuidado", () => {
   const box = new Map();
   const storage = { getItem: k => box.get(k) ?? null, setItem: (k, v) => box.set(k, v) };
-  const bm = { symbol: "Bm7", frets: [-1, 2, 0, 2, 0, -1], tuning: STANDARD, seats: [4, 3, 2, 1], locked: [2] };
-  const harmony = { opt: { ...DEFAULTS, freedom: 0.3 }, choices: { "62#1": bm }, base: { "62#1": { ...bm, locked: [] } }, lead: { plans: [] } };
+  const bm = { symbol: "Bm7", under: null, frets: [-1, 2, 0, 2, 0, -1], tuning: STANDARD, seats: [4, 3, 2, 1], locked: [2] };
+  const harmony = { opt: { ...DEFAULTS, freedom: 0.3 }, choices: { "62#1": bm }, base: { "62#1": { ...bm, locked: [] } }, lead: { plans: [] }, explore: { profile: "free" } };
   writeHarmony(harmony, storage);
   assert.deepEqual(readHarmony(storage), harmony);
-  assert.deepEqual(parseHarmony('{"opt":{"freedom":9,"register":"x"},"choices":{"a":{"frets":[1]}}}'), { opt: DEFAULTS, choices: {}, base: {}, lead: {} });
+  assert.deepEqual(parseHarmony('{"opt":{"freedom":9,"register":"x"},"choices":{"a":{"frets":[1]}}}'), { opt: DEFAULTS, choices: {}, base: {}, lead: {}, explore: {} });
   // Lo guardado en la fase 2 no traía voces: se sigue leyendo.
   const old = JSON.stringify({ opt: DEFAULTS, choices: { x: { symbol: "C", frets: [-1, 3, 2, 0, 1, 0], tuning: STANDARD } } });
-  assert.deepEqual(parseHarmony(old).choices.x, { symbol: "C", frets: [-1, 3, 2, 0, 1, 0], tuning: STANDARD, seats: null, locked: [] });
-  assert.deepEqual(readHarmony({ getItem: () => "{roto" }), { opt: DEFAULTS, choices: {}, base: {}, lead: {} });
+  assert.deepEqual(parseHarmony(old).choices.x, { symbol: "C", under: null, frets: [-1, 3, 2, 0, 1, 0], tuning: STANDARD, seats: null, locked: [] });
+  assert.deepEqual(readHarmony({ getItem: () => "{roto" }), { opt: DEFAULTS, choices: {}, base: {}, lead: {}, explore: {} });
 });
 
 // ── Conducir las voces ──────────────────────────────────────────────────────
@@ -1741,7 +1743,7 @@ test("voces: cada comportamiento hace lo que dice", () => {
 
   const total = steps => report(steps, STANDARD, SCENE.melody).music.moved;
   assert.ok(total(lead("minimal", "minimal", "minimal", "minimal")) <= total(SCENE.steps));
-  assert.deepEqual(Object.keys(BEHAVIORS).sort(), ["chromatic", "common", "contrary", "free", "minimal", "oblique", "pedal", "step"]);
+  assert.deepEqual(Object.keys(BEHAVIORS).sort(), ["anticipate", "chromatic", "common", "contrary", "converge", "diverge", "free", "minimal", "oblique", "parallel", "pedal", "step", "suspend", "wedge"]);
 });
 
 test("voces: el pedal se queda aunque no sea del acorde, y puede ser una altura pedida", () => {
@@ -1836,4 +1838,175 @@ test("voces: el dibujo lleva una marca por nota y deja fuera de la guitarra a la
   assert.equal(svg.match(/class="vnode/g).length, 8);
   assert.equal(svg.match(/class="onode melody"/g).length, 2);
   assert.equal(svg.match(/picked/g).length, 1);
+});
+
+// ── Contrapunto ─────────────────────────────────────────────────────────────
+
+const C_MAJOR = { tonic: 0, mode: "major" };
+const rolesIn = steps => cellRoles(linesOf(steps, STANDARD).lines, steps, STANDARD);
+const EXPLORE = { fragments: SCENE.fragments, key: A_MINOR, opt: DEFAULTS, tuning: STANDARD };
+const tell = (steps, key = A_MINOR, fragments = SCENE.fragments) => storyOf(steps, { fragments, key, tuning: STANDARD });
+// Explorar es lo caro: una vez por perfil para todas las pruebas.
+const EXPLORED = new Map();
+const explored = profile => {
+  if (!EXPLORED.has(profile)) EXPLORED.set(profile, [...explore({ ...EXPLORE, profile })].filter(Boolean));
+  return EXPLORED.get(profile);
+};
+
+test("contrapunto: de dónde sale un acorde y a dónde lleva", () => {
+  const from = symbol => originOf(structureOf(symbol), C_MAJOR);
+  assert.deepEqual(["Dm7", "G7", "Fm", "E7", "C#dim7", "F#m"].map(from), ["diatonic", "diatonic", "borrowed", "dominant", "passing", "chromatic"]);
+  assert.equal(originOf(structureOf("E7"), A_MINOR), "diatonic", "la sensible del menor es de casa");
+  const to = (a, b) => relationOf(structureOf(a), structureOf(b));
+  assert.deepEqual([to("E7", "Am"), to("Bb7", "Am"), to("G#dim7", "Am"), to("Dm", "G"), to("C", "F#")], ["dominant", "tritone", "passing", "fall", null]);
+});
+
+test("contrapunto: lo que se abre entra en la búsqueda", () => {
+  const f = SCENE.fragments[0];
+  const kinds = sources => optionsAt(f, C_MAJOR, DEFAULTS, sources).map(x => x.origin);
+  assert.ok(kinds([]).every(k => k === "diatonic"));
+  for (const [source, origin] of [["borrowed", "borrowed"], ["secondary", "dominant"], ["passing", "passing"], ["chromatic", "chromatic"]]) assert.ok(kinds([source]).includes(origin), source);
+  assert.ok(optionsAt(f, C_MAJOR, DEFAULTS, ["ambiguous"]).some(x => !x.s.third));
+});
+
+test("contrapunto: retardos y anticipaciones se leen contra el acorde de debajo", () => {
+  // C, luego G con el C de arriba colgando, y el B que lo resuelve.
+  const late = [
+    { symbol: "C", frets: [-1, 3, 2, 0, 1, -1] },
+    { symbol: null, under: "G", frets: [-1, 2, 0, 0, 1, -1] },
+    { symbol: "G", frets: [-1, 2, 0, 0, 0, -1] },
+  ];
+  assert.deepEqual(rolesIn(late)[0], [null, "suspension", null]);
+  assert.equal(report(late, STANDARD, [67, 67, 67]).music.suspended, 1);
+  // Lo mismo sin caer no es un retardo: se queda sonando.
+  assert.equal(rolesIn([...late.slice(0, 2), late[1]])[0][1], "pedal");
+  // Y al revés: el B de G suena ya sobre C.
+  const early = [late[0], { symbol: null, under: "C", frets: [-1, 3, 2, 0, 0, -1] }, late[2]];
+  assert.equal(rolesIn(early)[0][1], "anticipation");
+  // Sin saber el acorde de debajo no se inventa nada.
+  assert.deepEqual(rolesIn(stepsOf([-1, 3, 2, 0, 1, -1], [-1, 2, 0, 0, 1, -1])).flat().filter(Boolean), []);
+});
+
+test("contrapunto: los comportamientos nuevos hacen lo que dicen", () => {
+  const lead = (...plans) => conduct({ ...SCENE, plans: plansOf(...plans) }).steps;
+  const at = steps => linesOf(steps, STANDARD).lines.map(l => l.map(c => c.midi));
+  const deltas = l => l.slice(1).map((m, i) => m - l[i]);
+  const par = at(lead("step", makePlan("parallel", { ref: 0 }), "minimal", "minimal"));
+  const [a, b] = [deltas(par[0]), deltas(par[1])];
+  assert.ok(a.filter((d, i) => d && Math.sign(d) === Math.sign(b[i])).length >= 3, `${a} / ${b}`);
+  const gap = l => l[0].map((m, k) => Math.abs(m - l[3][k]));
+  const closer = gap(at(lead(makePlan("converge", { ref: 3 }), "common", "common", makePlan("converge", { ref: 0 }))));
+  assert.ok(closer.at(-1) < closer[0], closer.join());
+  const wider = gap(at(lead(makePlan("diverge", { ref: 3 }), "common", "common", makePlan("diverge", { ref: 0 }))));
+  assert.ok(deltas(wider).filter(d => d >= 0).length >= 4, wider.join()); // el último acorde ya está puesto, y puede obligar a volver
+  const roles = plans => rolesIn(lead(...plans)).flat();
+  assert.ok(roles(["minimal", "suspend", "minimal", "minimal"]).includes("suspension"));
+  assert.ok(roles(["common", "anticipate", "common", "common"]).includes("anticipation"));
+});
+
+test("contrapunto: cada perfil cambia de verdad lo que sale", () => {
+  const sum = (id, k) => explored(id).reduce((n, x) => n + compareRow(x.steps, EXPLORE)[k], 0) / explored(id).length;
+  assert.ok(sum("chromatic", "chromatic") > 2 * sum("soft", "chromatic") - 4);
+  assert.ok(sum("chromatic", "chromatic") > sum("pedal", "chromatic"));
+  assert.ok(sum("contrary", "contrary") > sum("soft", "contrary"));
+  assert.ok(sum("pedal", "held") > sum("contrary", "held"));
+  assert.ok(sum("pedal", "open") > sum("contrary", "open"));
+  assert.ok(sum("free", "out") > sum("soft", "out"));
+});
+
+test("contrapunto: las soluciones son tocables, completas y distintas", () => {
+  for (const id of [null, ...PROFILES.map(x => x.id)]) {
+    const all = explored(id);
+    assert.ok(all.length >= (id ? 3 : 5), `${id}: ${all.length}`);
+    all.forEach((x, i) => {
+      assert.equal(x.steps.length, SCENE.fragments.length);
+      for (const s of x.steps) assert.ok(playable(s.frets) && s.frets.filter(f => f >= 0).length === 4, s.frets.join());
+      all.slice(i + 1).forEach(y => assert.ok(distance(x.steps, y.steps, STANDARD) >= 0.3));
+    });
+  }
+  assert.equal(distance(SCENE.steps, SCENE.steps, STANDARD), 0);
+});
+
+test("contrapunto: también a tres voces, en DADGAD y con notas fijadas", () => {
+  const dadgad = TUNINGS.find(x => x.id === "dadgad").midis;
+  const all = [...explore({ ...EXPLORE, opt: { ...DEFAULTS, density: 3 }, tuning: dadgad })].filter(Boolean);
+  assert.ok(all.length >= 4);
+  assert.ok(all.every(x => x.steps.every(s => playable(s.frets) && s.frets.filter(f => f >= 0).length === 3)));
+  const steps = SCENE.fragments.map((_, k) => (k === 2 ? { frets: [-1, 0, 2, 2, 1, -1], locked: [4] } : null));
+  for (const x of explore({ ...EXPLORE, profile: "soft", steps })) if (x) assert.equal(x.steps[2].frets[4], 1);
+});
+
+// Lo importante de las frases es que no mientan: se vuelve a mirar cada una en las notas.
+test("contrapunto: cada frase se corresponde con las notas", () => {
+  const seen = new Set();
+  for (const id of [null, ...PROFILES.map(x => x.id)]) for (const { steps } of explored(id)) {
+    const { lines } = linesOf(steps, STANDARD), roles = cellRoles(lines, steps, STANDARD), melody = SCENE.melody;
+    for (const x of tell(steps)) {
+      seen.add(x.kind);
+      const [a, b] = x.voices.map(v => lines[v].slice(x.from, x.to + 1).map(c => c.midi));
+      const d = l => l.slice(1).map((m, i) => m - l[i]);
+      const gaps = b && a.map((m, i) => Math.abs(m - b[i]));
+      if (x.kind === "pedal") for (const v of x.voices) assert.equal(new Set(lines[v].slice(x.from, x.to + 1).map(c => c.midi)).size, 1, x.text);
+      if (x.kind === "chromatic") assert.ok(new Set(d(a)).size === 1 && Math.abs(d(a)[0]) === 1, x.text);
+      if (x.kind === "scale") assert.ok(new Set(d(a).map(Math.sign)).size === 1 && d(a).every(s => s && Math.abs(s) <= 2), x.text);
+      if (x.kind === "parallel") assert.ok(new Set(gaps).size === 1 && d(a).every(Boolean), x.text);
+      if (x.kind === "facing") assert.ok(d(a).every((s, i) => s * d(b)[i] < 0), x.text);
+      if (x.kind === "converge" || x.kind === "diverge") assert.ok(d(gaps).every(s => (x.kind === "converge" ? s < 0 : s > 0)), x.text);
+      if (x.kind === "suspension") assert.equal(roles[x.voices[0]][x.from + 1], "suspension", x.text);
+      if (x.kind === "anticipation") assert.ok(a[0] === a[1] && roles[x.voices[0]][x.from] === "anticipation", x.text);
+      if (x.kind === "secondary") assert.equal(relationOf(structureOf(steps[x.from].symbol ?? steps[x.from].under), structureOf(steps[x.to].symbol ?? steps[x.to].under)), "dominant", x.text);
+      if (x.kind === "resolution") assert.ok([1, 11].includes(Math.abs(a[0] - melody[x.from]) % 12), x.text);
+    }
+  }
+  for (const kind of ["pedal", "chromatic", "scale", "contrary", "parallel", "facing", "converge", "diverge", "suspension", "secondary"]) assert.ok(seen.has(kind), `nadie ha dicho ${kind}`);
+});
+
+test("contrapunto: al destacar no se repite clase mientras queden otras", () => {
+  const story = [["a", 9], ["a", 8], ["b", 2], ["c", 1]].map(([kind, weight]) => ({ kind, weight }));
+  assert.deepEqual(highlights(story, 3).map(x => x.kind), ["a", "b", "c"]);
+  assert.equal(highlights(story, 9).length, 4);
+});
+
+test("contrapunto: mover una línea entera, o darle la vuelta", () => {
+  const steps = [{ symbol: "C", frets: [-1, 3, 2, 0, 1, -1] }, { symbol: "Am", frets: [-1, 0, 2, 2, 1, -1] }, { symbol: "C", frets: [-1, 3, 2, 0, 1, -1] }];
+  const notes = (s, v) => linesOf(s, STANDARD).lines[v].map(c => pitchName(c.midi)).join(" ");
+  assert.equal(notes(steps, 1), "G3 A3 G3");
+  const up = shiftLine(steps, 1, 1, STANDARD);
+  assert.equal(notes(up, 1), "Ab3 Bb3 Ab3");
+  assert.equal(notes(up, 0), notes(steps, 0), "las demás no se tocan");
+  assert.equal(up[0].under, "C", "y se sigue sabiendo sobre qué acorde va");
+  assert.equal(notes(shiftLine(steps, 1, 1, STANDARD, 2), 1), "G3 A3 Ab3");
+  const high = stepsOf([-1, -1, 5, 5, 5, -1], [-1, -1, 5, 5, 6, -1], [-1, -1, 5, 5, 3, -1]);
+  assert.equal(notes(high, 0), "E4 F4 D4");
+  assert.equal(notes(invertLine(high, 0, STANDARD), 0), "E4 Eb4 F#4");
+  assert.equal(shiftLine(steps, 3, -12, STANDARD), null, "o entera o nada");
+});
+
+test("contrapunto: si la mano no llega a la nota nueva, se recoloca el acorde", () => {
+  // El C4 baja a Bb3: en la 2ª no existe y la 3ª está ocupada.
+  const [s] = setVoicePitch([{ symbol: "C", frets: [-1, 3, 2, 0, 1, -1] }], 0, 0, 58, STANDARD);
+  assert.deepEqual(s.frets, [8, 7, 8, 0, -1, -1]);
+  assert.deepEqual(linesOf([s], STANDARD).lines.map(l => l[0].midi), [58, 55, 52, 48]);
+});
+
+test("contrapunto: una digitación alterada no pasa por el acorde del que salió", () => {
+  const altered = SCENE.steps.with(1, { symbol: "Am7", frets: [-1, 0, 2, 3, 1, -1] });
+  const out = conduct({ ...SCENE, steps: altered.with(1, { ...altered[1], locked: [1, 2, 3, 4] }), plans: plansOf("minimal", "minimal", "minimal", "minimal") });
+  assert.deepEqual([out.steps[1].symbol, out.steps[1].under], [null, "Am7"]);
+});
+
+test("contrapunto: mover solo una voz deja las demás donde estaban", () => {
+  const out = conductVoice(1, { ...SCENE, plans: plansOf("minimal", "chromatic", "minimal", "minimal") });
+  for (const v of [0, 2, 3]) assert.equal(lineNames(out.steps, v), lineNames(SCENE.steps, v));
+  assert.notEqual(lineNames(out.steps, 1), lineNames(SCENE.steps, 1));
+  assert.ok(out.steps.every(s => !s.locked.length && playable(s.frets)));
+  assert.equal(conductVoice(1, { ...SCENE, plans: plansOf("minimal", "minimal", "minimal") }), null, "con otro número de voces no se sabe cuál es");
+});
+
+test("contrapunto: el perfil guardado se lee con cuidado", () => {
+  assert.deepEqual(readExplore({}), { profile: null, weights: null, sources: null });
+  const free = PROFILES.find(x => x.id === "free");
+  assert.deepEqual(readExplore({ profile: "free" }), { profile: "free", weights: weightsOf(free), sources: Object.keys(SOURCES) });
+  const mine = readExplore({ profile: "soft", weights: { line: 0.2, move: 9 }, sources: ["tritone", "nada"] });
+  assert.deepEqual([mine.weights.line, mine.weights.move, mine.sources], [0.2, 0.6, ["tritone"]]);
 });

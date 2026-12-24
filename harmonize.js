@@ -181,14 +181,15 @@ export function sonority(melody, midis) {
 // Lo que un voicing tiene de suyo, sin melodía. `mud`: notas demasiado juntas
 // en el registro grave, donde se emborronan. `cluster`: notas a un tono o menos.
 export function measure(v) {
-  let mud = 0, cluster = 0;
+  let mud = 0, cluster = 0, fourths = 0;
   for (let i = 1; i < v.midis.length; i++) {
     const gap = v.midis[i] - v.midis[i - 1];
     if (v.midis[i - 1] < 43 ? gap <= 5 : v.midis[i - 1] < 50 && gap <= 4) mud++;
     if (gap <= 2) cluster++;
+    if (gap === 5 || gap === 6) fourths++; // apilado por cuartas
   }
   return {
-    ...v, mud, cluster,
+    ...v, mud, cluster, fourths,
     open: openStrings(v.frets),
     mean: v.midis.reduce((a, b) => a + b, 0) / v.midis.length,
     span: v.midis.at(-1) - v.midis[0],
@@ -226,6 +227,76 @@ function structureCost(s, fragment, key, opt) {
   return Math.min(1, outside) * (4 - 5.5 * opt.freedom) + Math.max(0, outside - 1) * (4 - 2.8 * opt.freedom)
     + 1.2 * Math.abs(s.color + added - 3 * opt.tension)
     + (s.third ? 0 : 1.4 * (0.75 - opt.ring));
+}
+
+// ── De dónde sale un acorde ─────────────────────────────────────────────────
+
+// Hasta dónde se deja uno ir desde el tono. Cada procedencia abierta mete sus acordes
+// en la búsqueda y los abarata; cerrada, los encarece. Ninguna prohíbe nada.
+export const SOURCES = {
+  borrowed: "prestados del otro modo",
+  secondary: "dominantes secundarios",
+  tritone: "sustitutos de tritono",
+  passing: "disminuidos de paso",
+  chromatic: "cromáticos",
+  ambiguous: "sin tercera",
+  quartal: "por cuartas",
+};
+
+const has = (s, ...steps) => steps.every(x => s.chromas.includes((s.root + x) % 12));
+const isDominant = s => has(s, 4, 10);
+const isDiminished = s => has(s, 3, 6) && !has(s, 10);
+const isIn = (s, key, limit) => s.chromas.every(c => outsideness(c, key) <= limit);
+
+// Qué es un acorde mirado solo, sin saber a dónde va. La sensible del menor cuenta
+// como de casa.
+export function originOf(s, key) {
+  if (isIn(s, key, 0.25)) return "diatonic";
+  if (isDominant(s)) return "dominant";
+  if (isDiminished(s)) return "passing";
+  return isIn(s, { ...key, mode: key.mode === "major" ? "minor" : "major" }, 0.25) ? "borrowed" : "chromatic";
+}
+
+// Y qué es para el que viene detrás, que es cuando un dominante lo es de alguien. Por
+// intervalos entre fundamentales, así que vale para cualquier pareja.
+export function relationOf(s, next) {
+  const up = (next.root - s.root + 12) % 12;
+  if (isDominant(s)) return up === 5 ? "dominant" : up === 11 ? "tritone" : null;
+  if (isDiminished(s)) return up === 1 || up === 11 ? "passing" : null;
+  return up === 5 ? "fall" : null;
+}
+
+// Lo que cuesta pasar de uno a otro: cuenta que lleve a algún sitio, no que sea del tono.
+export function progressCost(s, next, key, sources) {
+  const relation = relationOf(s, next), home = originOf(s, key) === "diatonic";
+  if (relation === "fall") return -0.7;
+  if (relation === "dominant") return home || sources.includes("secondary") ? -2 : 0;
+  if (relation) return sources.includes(relation) ? -2.5 : 0;
+  // Un dominante o un disminuido de fuera que no va a ninguna parte.
+  return !home && (isDominant(s) || isDiminished(s)) ? 1.5 : 0.3;
+}
+
+// Lo que se puede poner en un fragmento cuando el acorde también está por decidir: lo
+// que mejor le va en general y algo de cada procedencia abierta, para que las líneas
+// tengan por dónde ir. `base` es lo que cuesta la estructura antes de digitarla.
+export function optionsAt(fragment, key, opt, sources) {
+  const open = {
+    diatonic: true, borrowed: sources.includes("borrowed"), chromatic: sources.includes("chromatic"),
+    dominant: sources.includes("secondary") || sources.includes("tritone"), passing: sources.includes("passing"),
+  };
+  const all = ALL.map(s => {
+    const origin = originOf(s, key);
+    const base = structureCost(s, fragment, key, opt) + (open[origin] ? 0 : 3)
+      - (sources.includes("ambiguous") && !s.third ? 1.2 : 0);
+    return { s, base, origin, guess: base + 0.4 * rubCost(opt) * expectedRubs(s, fragment) };
+  }).sort((a, b) => a.guess - b.guess);
+  const out = all.slice(0, 10);
+  const add = (test, n) => out.push(...all.filter(x => !out.includes(x) && test(x)).slice(0, n));
+  add(x => x.origin === "diatonic", 3);
+  for (const origin of ["borrowed", "chromatic", "passing"]) if (open[origin]) add(x => x.origin === origin, 2);
+  if (open.dominant) add(x => x.origin === "dominant", 4);
+  if (sources.includes("ambiguous") || sources.includes("quartal")) add(x => !x.s.third, 3);
+  return out;
 }
 
 const rubCost = opt => 3 - 2 * opt.tension;
@@ -400,8 +471,8 @@ export function describe(symbol, frets, fragment, tuning) {
 
 // ── Lo elegido, en este navegador ───────────────────────────────────────────
 // Va aparte de la pieza: la melodía es lo dado y esto, una lectura suya. Cada
-// elección es { symbol, frets, tuning, seats, locked } por fragmento: `symbol` null si es
-// a mano; `seats`, qué cuerda lleva cada voz (voices.js), o null para que se deduzca;
+// elección es { symbol, under, frets, tuning, seats, locked } por fragmento: `symbol` null si es
+// a mano, y entonces `under` es el acorde del que salió, si se sabe; `seats`, qué cuerda lleva cada voz (voices.js), o null para que se deduzca;
 // `locked`, las cuerdas que no se tocan al conducir. `base` es la propuesta de la que
 // salió cada una, para poder comparar y volver; `lead`, lo pedido a las voces.
 
@@ -414,12 +485,13 @@ const validChoices = choices => Object.fromEntries(Object.entries(choices ?? {})
   .map(([id, c]) => [id, {
     symbol: typeof c.symbol === "string" && Chord.get(c.symbol).tonic ? c.symbol : null,
     frets: c.frets, tuning: c.tuning,
+    under: typeof c.under === "string" && Chord.get(c.under).tonic ? c.under : null,
     seats: Array.isArray(c.seats) && c.seats.length <= 6 && ints(c.seats.filter(x => x !== null), null, 0, 5) ? c.seats : null,
     locked: ints(c.locked, null, 0, 5) ? c.locked : [],
   }]));
 
 export function parseHarmony(raw) {
-  const { opt = {}, choices, base, lead } = JSON.parse(raw) ?? {};
+  const { opt = {}, choices, base, lead, explore } = JSON.parse(raw) ?? {};
   return {
     opt: {
       freedom: within(opt.freedom, 0, 1, DEFAULTS.freedom),
@@ -431,6 +503,7 @@ export function parseHarmony(raw) {
     },
     choices: validChoices(choices),
     base: validChoices(base),
+    explore: explore && typeof explore === "object" ? explore : {}, // y esto, counterpoint.js
     lead: lead && typeof lead === "object" ? lead : {}, // lo valida voices.js, que es quien sabe leerlo
   };
 }
@@ -439,7 +512,7 @@ export function readHarmony(storage) {
   try {
     return parseHarmony((storage ?? globalThis.localStorage).getItem(KEY) ?? "{}");
   } catch {
-    return { opt: { ...DEFAULTS }, choices: {}, base: {}, lead: {} };
+    return { opt: { ...DEFAULTS }, choices: {}, base: {}, lead: {}, explore: {} };
   }
 }
 

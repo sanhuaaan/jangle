@@ -447,3 +447,15 @@ cuerdas mudas en medio, que deja fuera los voicings de jazz tipo `3x443x`; los n
 calla si se edita así); la búsqueda deja cruzar un par de puestos, no más; el movimiento frente a la melodía se mide con la nota
 principal de cada fragmento, no con las de paso; el bajo externo solo cuenta con una nota por fragmento o por nota de melodía; y no se
 oye nada: escuchar cada voz por separado sería lo que más ayudaría a decidir.
+
+### Fase 4, contrapunto y rearmonización — hecha (2026-12-24)
+
+`counterpoint.js` (perfiles, exploración, frases, comparación) sobre el `conduct` de `voices.js`, ampliado para buscar también el acorde.
+
+Decisiones de la búsqueda: hasta unas veinte estructuras por fragmento con siete digitaciones cada una; los repartos de voces que no son el llano
+solo se prueban en los 26 mejores pasos de cada camino, y se guardan 18 caminos. En Node, unos 0,13 s por solución con seis acordes y 0,45 s con treinta.
+
+**Lo que queda abierto:** no hay ritmo, así que un acorde de paso ocupa el sitio de un fragmento y un retardo dura un cambio entero: partir un
+fragmento en dos ataques es lo que haría creíbles los retardos, y el siguiente paso natural junto con **poder oírlo**. Los pesos están
+puestos a criterio mirando tres melodías, sin haberlos escuchado; los movimientos se miden con la nota principal de cada fragmento; el pedal en el bajo solo busca el centro o la
+quinta al aire; y los modos siguen siendo mayor y menor, así que el intercambio modal es solo entre esos dos.
