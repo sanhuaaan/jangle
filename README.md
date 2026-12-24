@@ -282,6 +282,9 @@ sitios donde está esa misma altura, para llevarla allí. Con la nota selecciona
 subir o bajar, mover, repetir (que es como se inserta en medio), quitar y decir cuánto dura. Arrastrar
 reordena, y **Deshacer** vuelve atrás. Todo se guarda en este navegador; no va en la URL.
 
+**Encima de cada nota se ve si ahí empieza un acorde**, con su nombre cuando ya está elegido; una raya quiere decir que sigue el anterior. Pulsarlo pone o quita el cambio, y es
+lo mismo que *juntar con el anterior* y *acorde nuevo en…* de *Armonizar*. Un acorde dura hasta el cambio siguiente.
+
 El mástil sigue la afinación del identificador. Lo que manda es la altura: una nota escrita sin decir
 dónde sale a trazos en su traste más bajo, una colocada en otra afinación pierde el sitio hasta que vuelvas a
 ella, y una que no cabe en la guitarra se queda solo en la secuencia.

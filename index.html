@@ -412,13 +412,23 @@
     #melody-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.75rem 0.3rem; list-style: none; padding: 0; margin: 0.75rem 0; }
     #melody-line:empty::before { content: "Todavía no hay notas."; font-size: 0.85rem; color: var(--muted); }
     #melody-line li { margin-top: calc(var(--drop) * var(--semitone)); }
-    #melody-line button {
+    #melody-line li { display: flex; flex-direction: column; gap: 0.15rem; }
+    #melody-line .note {
       display: flex; flex-direction: column; align-items: center; min-width: 2.9rem; padding: 0.25rem 0.4rem;
       background: var(--panel); color: var(--text); border: var(--line) solid var(--border); line-height: 1.25;
     }
-    #melody-line button:hover { background: var(--panel-high); border-color: var(--accent); }
-    #melody-line button[aria-pressed="true"] { border-color: var(--green); background: #22302a; }
-    #melody-line li.over button { border-color: var(--accent-soft); }
+    #melody-line .note:hover { background: var(--panel-high); border-color: var(--accent); }
+    #melody-line .note[aria-pressed="true"] { border-color: var(--green); background: #22302a; }
+    #melody-line li.over .note { border-color: var(--accent-soft); }
+    /* Dónde cambia el acorde: llena, empieza uno; a trazos, sigue el de antes. */
+    #melody-line .change {
+      font-size: 0.7rem; line-height: 1.2; padding: 0.15rem 0.3rem; min-height: 1.3rem; white-space: nowrap;
+      background: none; color: var(--muted); border: var(--line) dashed var(--border); border-radius: var(--radius);
+    }
+    #melody-line .change[aria-pressed="true"] { background: var(--panel-high); color: var(--accent-soft); border: var(--line) solid var(--accent); }
+    #melody-line .change:not(:disabled):hover { color: var(--text); border-color: var(--accent-soft); }
+    #melody-line .change:disabled { opacity: 1; cursor: default; }
+    #melody-line:empty + p { display: none; }
     #melody-line small { font-size: 0.7rem; color: var(--muted); }
     #melody-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--muted); }
     #melody-edit[hidden] { display: none; }
@@ -867,6 +877,7 @@
     <p class="why">Una melodía nota a nota: la que canta alguien, la de un saxo o la que tocas tú. Pulsa en
       el mástil o escríbela. No hace falta que quepa en la guitarra.</p>
     <ol id="melody-line"></ol>
+    <p class="why">Encima de cada nota, dónde cambia el acorde. Púlsalo para poner o quitar el cambio.</p>
     <div id="melody-edit" hidden>
       <span class="group">
         <button type="button" data-shift="-12" title="Una octava abajo">−8ª</button>

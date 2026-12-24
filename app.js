@@ -978,7 +978,7 @@ function selectNote(i) {
   if (i !== null && now) pick = { who: "melody", at: now.score.events.find(e => e.who === "melody" && e.index === i).start };
   paintMelody();
   if (now) syncPick();
-  melodyLine.querySelector('[aria-pressed="true"]')?.focus();
+  melodyLine.querySelector('.note[aria-pressed="true"]')?.focus();
 }
 
 function renderMelody() {
@@ -997,7 +997,7 @@ function paintMelody() {
     li.dataset.i = i;
     li.style.setProperty("--drop", top - n.midi);
     const step = i ? n.midi - notes[i - 1].midi : null;
-    const btn = el("button", { type: "button", textContent: n.name, title: `${i + 1}ª nota · pulsa para cambiarla, arrastra para moverla` });
+    const btn = el("button", { type: "button", className: "note", textContent: n.name, title: `${i + 1}ª nota · pulsa para cambiarla, arrastra para moverla` });
     btn.setAttribute("aria-pressed", i === melodySel);
     btn.append(el("small", {
       textContent: [
@@ -1005,9 +1005,10 @@ function paintMelody() {
         n.rest && `-:${figureCode(n.rest)}`, n.duration !== null && figureCode(n.duration),
       ].filter(Boolean).join(" · ") || "·",
     }));
-    li.append(btn);
+    li.append(el("button", { type: "button", className: "change" }), btn);
     return li;
   }));
+  paintChanges();
 
   const note = notes[melodySel];
   melodyEdit.hidden = !note;
@@ -1034,6 +1035,21 @@ function paintMelody() {
 // Llena, la posición elegida. A trazos, una nota escrita sin decir dónde: se
 // enseña en su traste más bajo. De la seleccionada salen además, apagados, los
 // otros sitios donde está esa misma altura; pulsar uno la lleva allí.
+// Encima de cada nota, si ahí empieza un acorde y cuál es. Lo decide fragmentsOf, así que
+// se ven igual los cambios propuestos y los puestos a mano; una nota que atraviesa varios los enseña todos.
+function paintChanges() {
+  const fragments = fragmentsNow();
+  [...melodyLine.children].forEach((li, i) => {
+    const here = fragments.filter(f => f.start === i), starts = here.some(f => !f.offset);
+    const names = here.map(f => { const c = chosenFor(f); return c ? describe(c.symbol, c.frets, f, tuning.midis)?.symbol ?? "acorde" : "acorde"; });
+    const b = li.querySelector(".change"), { name } = piece.melody.notes[i];
+    b.textContent = [...(starts ? [] : ["–"]), ...names].join(" › ");
+    b.setAttribute("aria-pressed", starts);
+    b.setAttribute("aria-label", `Acorde nuevo en la ${i + 1}ª nota, ${name}`);
+    b.disabled = !i; // el primero siempre empieza ahí
+    b.title = !i ? "Aquí empieza el primer acorde" : starts ? `Quitar el cambio: ${name} seguirá con el acorde anterior` : `Cambiar de acorde en ${name}`;
+  });
+}
 function renderMelodyBoard() {
   const { notes } = piece.melody;
   const { midis } = tuning;
@@ -1098,7 +1114,15 @@ document.querySelector("#melody-form").addEventListener("submit", e => {
 });
 
 melodyLine.addEventListener("click", e => {
-  const li = e.target.closest("li");
+  const li = e.target.closest("li"), change = e.target.closest(".change");
+  if (change) {
+    const i = Number(li.dataset.i), next = setChange(piece.melody, i, change.ariaPressed !== "true");
+    // Abajo se abre el acorde que ahora lleva esa nota.
+    harmonySel = fragmentsOf(next, { ...harmony.opt, meter: piece.meter }).findIndex(f => f.notes.some(n => n.index === i));
+    setMelody(next);
+    melodyLine.children[i].querySelector(".change").focus();
+    return;
+  }
   if (li) selectNote(Number(li.dataset.i) === melodySel ? null : Number(li.dataset.i));
 });
 let dragged = null;
@@ -1253,6 +1277,7 @@ function renderHarmony(what) {
     else if (c.name) c.value = opt[c.name];
   }
 
+  paintChanges();
   // Lo elegido, sea como sea que se haya montado, también se puede llevar.
   const picked = fragments.map(chosenFor), empty = picked.filter(c => !c).length;
   harmonySend.hidden = empty === picked.length;
