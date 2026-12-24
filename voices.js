@@ -1,0 +1,595 @@
+import { TUNINGS, MAX_FRET, shapeSvg } from "./guitar.js";
+import { noteName } from "./notes.js";
+import { voicesOf } from "./continuity.js";
+import { linkCost, stillBetween } from "./reharm.js";
+import { voicingOf, playable } from "./generate.js";
+import { shapesFor, structureOf, voicingCost, measure, hear } from "./harmonize.js";
+import { degreeName } from "./identify.js";
+import { pitchName } from "./melody.js";
+
+// Conducción de voces: cada nota de un voicing como parte de una línea que sigue.
+//
+// Tres preguntas distintas, que aquí no se mezclan:
+// - cuánto cambia la ALTURA de un acorde al siguiente (`delta`);
+// - si la mano se queda en el SITIO (`sameString`, `still`);
+// - si es la MISMA VOZ. Eso no se deduce de las otras dos: se declara.
+//
+// La identidad es una tabla, `seats[k][v]`: en qué cuerda está la voz v en el acorde
+// k, o null si calla. Una cuerda da una nota, así que con eso basta. La voz 0 es la
+// de arriba. pairVoices (el mapa de voces de las otras pestañas) no sirve para esto:
+// mira dos acordes, nunca cruza dos voces y corta la línea en cuanto cambia el
+// número de notas. Vale para medir continuidad, no para decir quién es quién.
+//
+// Tampoco la cercanía decide sola aquí: `seat` propone un reparto, el buscador
+// devuelve el suyo, y quien escribe puede cambiar cualquiera de los dos.
+
+export const voiceName = (v, n) => (v === 0 ? "voz superior" : v === n - 1 ? "bajo de guitarra" : n === 3 ? "voz interior" : `voz interior ${v}`);
+
+// ── Quién es quién ──────────────────────────────────────────────────────────
+
+const sounding = (frets, tuning) => voicesOf(frets, tuning).reverse(); // de aguda a grave
+const crossings = midis => {
+  let n = 0;
+  for (let a = 0; a < midis.length; a++) {
+    for (let b = a + 1; b < midis.length; b++) if (midis[a] !== null && midis[b] !== null && midis[a] < midis[b]) n++;
+  }
+  return n;
+};
+
+// Las maneras de repartir m notas (de aguda a grave) entre n voces: para cada voz, el
+// orden de su nota, o null. Una voz se puede desviar un par de puestos del suyo, que
+// da para cruces de verdad sin probar los 720 repartos de seis voces.
+const dealt = new Map();
+function deals(n, m) {
+  const key = `${n}.${m}`;
+  if (dealt.has(key)) return dealt.get(key);
+  const out = [], slack = n - m + (n > 5 ? 1 : 2);
+  const walk = (row, used) => {
+    const v = row.length;
+    if (v === n) { if (used.size === m) out.push(row); return; }
+    if (n - v > m - used.size) walk([...row, null], used);
+    for (let r = 0; r < m; r++) if (!used.has(r) && Math.abs(v - r) <= slack) walk([...row, r], new Set([...used, r]));
+  };
+  walk([], new Set());
+  dealt.set(key, out);
+  return out;
+}
+
+// El reparto más natural de un acorde sabiendo de dónde viene cada voz: moverse
+// poco, no cruzarse sin motivo, seguir en la cuerda y seguir hacia donde se iba.
+function seat(notes, from) {
+  let best = null;
+  for (const deal of deals(from.length, notes.length)) {
+    let cost = 0;
+    deal.forEach((r, v) => {
+      if (r === null) return;
+      const d = notes[r].midi - from[v].midi;
+      cost += Math.abs(d) - (notes[r].string === from[v].string ? 0.5 : 0)
+        - (d && Math.abs(d) <= 2 && Math.sign(d) === from[v].dir ? 0.5 : 0);
+    });
+    cost += 2 * crossings(deal.map(r => (r === null ? null : notes[r].midi)));
+    if (!best || cost < best.cost) best = { cost, deal };
+  }
+  return best.deal.map(r => (r === null ? null : notes[r].string));
+}
+
+// Un reparto guardado vale si sienta exactamente las cuerdas que suenan.
+const fits = (row, notes, n) => row?.length === n
+  && row.filter(s => s !== null).sort().join() === notes.map(x => x.string).sort().join();
+
+// La tabla entera. Respeta lo que traigan los pasos en `seats` y completa lo que
+// falte o haya dejado de valer, partiendo de un acorde donde suenan todas las voces y
+// yendo hacia los dos lados. Una voz que calla guarda su última nota: al volver, es ella.
+export function seatsOf(steps, tuning) {
+  const cols = steps.map(s => sounding(s.frets, tuning));
+  const n = Math.max(0, ...cols.map(c => c.length));
+  const rows = steps.map((s, k) => (fits(s.seats, cols[k], n) ? s.seats : null));
+  let anchor = rows.findIndex((r, k) => r && cols[k].length === n);
+  if (anchor < 0) {
+    anchor = cols.findIndex(c => c.length === n);
+    if (anchor < 0) return { n: 0, seats: [] };
+    rows[anchor] = cols[anchor].map(x => x.string);
+  }
+  for (const dir of [1, -1]) {
+    const last = rows[anchor].map(string => ({ string, midi: cols[anchor].find(x => x.string === string).midi, dir: 0 }));
+    for (let k = anchor + dir; k >= 0 && k < steps.length; k += dir) {
+      rows[k] ??= seat(cols[k], last);
+      rows[k].forEach((string, v) => {
+        if (string === null) return;
+        const { midi } = cols[k].find(x => x.string === string);
+        last[v] = { string, midi, dir: Math.sign(midi - last[v].midi) };
+      });
+    }
+  }
+  return { n, seats: rows };
+}
+
+// Las líneas, listas para pintar y contar: `lines[v][k]` es la nota de la voz v en el
+// acorde k (null si calla), con los tres criterios por separado.
+export function linesOf(steps, tuning) {
+  const { n, seats } = seatsOf(steps, tuning);
+  const lines = Array.from({ length: n }, (_, v) => {
+    let prev = null;
+    return steps.map((s, k) => {
+      const string = seats[k][v];
+      if (string === null) return null;
+      const fret = s.frets[string], midi = tuning[string] + fret;
+      const delta = prev && midi - prev.midi;
+      const sameString = !!prev && prev.string === string;
+      const c = {
+        midi, note: noteName(midi), string, fret, delta, sameString,
+        still: sameString && delta === 0,
+        gap: !!prev && prev.k !== k - 1, // vuelve después de callar
+        locked: !!s.locked?.includes(string),
+      };
+      prev = { midi, string, k };
+      return c;
+    });
+  });
+  // Un cruce es de una pareja, y se marca en las dos.
+  steps.forEach((_, k) => lines.forEach((a, i) => lines.slice(i + 1).forEach(b => {
+    if (a[k] && b[k] && a[k].midi < b[k].midi) a[k].crossed = b[k].crossed = true;
+  })));
+  return { n, seats, lines };
+}
+
+// Cómo se mueven dos voces entre sí en un paso.
+export function motion(a, b) {
+  if (!a && !b) return "still";
+  if (!a || !b) return "oblique";
+  if (Math.sign(a) !== Math.sign(b)) return "contrary";
+  return a === b ? "parallel" : "similar";
+}
+export const MOTIONS = { still: "quietas las dos", oblique: "oblicuo", contrary: "contrario", parallel: "paralelo", similar: "directo" };
+
+// Una voz frente a otra línea externa (la melodía o el bajo), acorde a acorde: qué es
+// respecto a ella, cómo se mueven y si una tensión se resuelve por grado conjunto.
+export function against(line, melody) {
+  return line.map((c, k) => {
+    if (!c) return null;
+    const kind = hear(c.midi - melody[k]);
+    const next = line[k + 1];
+    return {
+      kind,
+      degree: c.midi === melody[k] ? "unísono" : c.midi % 12 === melody[k] % 12 ? "la misma nota" : degreeName(noteName(melody[k]), c.note),
+      motion: k && c.delta !== null && !c.gap ? motion(c.delta, melody[k] - melody[k - 1]) : null,
+      resolves: ["rub", "color"].includes(kind) && !!next && !next.gap && Math.abs(next.delta) <= 2
+        && ["consonant", "double"].includes(hear(next.midi - melody[k + 1])),
+    };
+  });
+}
+
+// ── Qué ha salido ───────────────────────────────────────────────────────────
+
+const handAt = frets => { const f = frets.filter(x => x > 0); return f.length ? Math.min(...f) : null; };
+
+// Los números de una secuencia, con lo musical y lo físico aparte: la conducción más
+// fina puede ser la más incómoda, y al revés. Sin nota final.
+export function report(steps, tuning, melody) {
+  const { lines } = linesOf(steps, tuning);
+  const cells = lines.flat().filter(c => c && c.delta !== null);
+  const rel = lines.flatMap(l => against(l, melody)).filter(Boolean);
+  let shift = 0, still = 0, hand = null;
+  steps.forEach((s, k) => {
+    const at = handAt(s.frets);
+    if (at !== null && hand !== null) shift += Math.abs(at - hand);
+    hand = at ?? hand;
+    if (k) still += stillBetween(steps[k - 1], s);
+  });
+  const count = f => cells.filter(f).length;
+  return {
+    music: {
+      moved: cells.reduce((n, c) => n + Math.abs(c.delta), 0),
+      held: count(c => c.delta === 0),
+      steps: count(c => Math.abs(c.delta) === 1 || Math.abs(c.delta) === 2),
+      chromatic: count(c => Math.abs(c.delta) === 1),
+      leaps: count(c => Math.abs(c.delta) > 4),
+      crossed: steps.reduce((n, _, k) => n + crossings(lines.map(l => l[k]?.midi ?? null)), 0),
+      contrary: rel.filter(r => r.motion === "contrary").length,
+      oblique: rel.filter(r => r.motion === "oblique").length,
+      rubs: rel.filter(r => r.kind === "rub").length,
+      resolved: rel.filter(r => r.resolves).length,
+    },
+    hand: {
+      shift, still,
+      strings: count(c => !c.sameString),
+      open: steps.reduce((n, s) => n + s.frets.filter(f => f === 0).length, 0),
+      hard: steps.filter(s => !playable(s.frets)).length,
+    },
+  };
+}
+
+// ── Lo que se le pide a cada voz ────────────────────────────────────────────
+
+// Un comportamiento es un coste (o un premio) por cada movimiento de esa voz. `d` es lo
+// que se mueve en semitonos; `ref`, lo que se mueve la voz de referencia; `dir`, hacia
+// dónde va; `hit`, si está en la nota pedal. Son preferencias: con bastante en contra,
+// ceden. `ref`/`dir`/`note` dicen qué más hay que preguntar.
+export const BEHAVIORS = {
+  minimal: { name: "moverse poco", cost: ({ d }) => 0.8 * Math.abs(d) },
+  common: { name: "guardar notas comunes", cost: ({ d }) => (d === 0 ? -2 : 0.5 * Math.min(4, Math.abs(d))) },
+  step: { name: "ir por grados", cost: ({ d }) => { const s = Math.abs(d); return s === 0 ? 1.5 : s <= 2 ? -4 : 1 + 0.5 * s; } },
+  contrary: {
+    name: "ir al contrario de", ref: true,
+    cost: ({ d, ref }) => (!ref ? 0 : !d ? 2 : Math.sign(d) === Math.sign(ref) ? 5 : Math.abs(d) <= 4 ? -5 : -3),
+  },
+  oblique: {
+    name: "quedarse si se mueve", ref: true,
+    cost: ({ d, ref }) => (ref ? (d ? 3 + 0.3 * Math.abs(d) : -4) : d ? -1 : 0),
+  },
+  chromatic: {
+    name: "ir cromática", dir: true, alters: true,
+    cost: ({ d, dir }) => (d === dir ? -8 : Math.abs(d) === 1 ? 2 : 3 + 0.5 * Math.abs(d)),
+  },
+  pedal: { name: "ser pedal en", note: true, alters: true, cost: ({ hit }) => (hit ? -6 : 6) },
+  free: { name: "ir a su aire", cost: () => 0 },
+};
+
+// Un plan por voz: { type, ref, dir, note }. `ref` es "melody" o el número de otra voz;
+// `note`, la altura del pedal, o null para «la nota con la que empiece».
+export const makePlan = (type = "minimal", { ref = "melody", dir = -1, note = null } = {}) => ({ type, ref, dir, note });
+
+// Lo que importa cada cosa en general, de 0 (da igual) a 1 (mucho). En 0.5 todo pesa
+// lo que dicen los costes de abajo.
+export const WEIGHTS = {
+  move: { name: "moverse poco en total", value: 0.5 },
+  common: { name: "notas que se quedan", value: 0.5 },
+  leap: { name: "evitar saltos", value: 0.5 },
+  cross: { name: "evitar cruces", value: 0.5 },
+  register: { name: "cada voz en su registro", value: 0.5 },
+  hand: { name: "comodidad de la mano", value: 0.5 },
+  chord: { name: "respetar el acorde", value: 0.5 },
+  melody: { name: "llevarse bien con la melodía", value: 0.5 },
+  bass: { name: "llevarse bien con el bajo externo", value: 0.5 },
+};
+export const defaultWeights = () => Object.fromEntries(Object.entries(WEIGHTS).map(([k, w]) => [k, w.value]));
+
+// Lo físico es del motor de siempre: distancia de la mano y dedos quietos.
+const HAND = { w: { hand: 0.3, still: 0.4 } };
+
+function voiceCost(plan, move, w) {
+  const { d, m, home } = move;
+  const far = Math.max(0, Math.abs(m - home) - 5);
+  let cost = BEHAVIORS[plan.type].cost(move) + w.register * 0.4 * far;
+  // A su aire de verdad: tampoco se le cobra el movimiento general.
+  if (plan.type === "free") return cost;
+  cost += w.move * 0.5 * Math.abs(d);
+  if (d === 0) cost -= w.common;
+  if (Math.abs(d) > 4) cost += w.leap * (2 + (Math.abs(d) - 4) * 0.5);
+  return cost;
+}
+
+const BEAM = 24, SHAPES = 70, ALTERED = 25;
+
+// Qué nota del bajo externo suena con cada fragmento: una por fragmento, o una por nota
+// de la melodía. Con otro número no se sabe cómo cuadran, y es mejor no inventarlo.
+export function bassFor(piece, fragments) {
+  const notes = piece.bass?.notes ?? [];
+  if (!notes.length) return null;
+  if (notes.length === fragments.length) return notes.map(n => n.midi);
+  return notes.length === piece.melody.notes.length ? fragments.map(f => notes[f.main.index].midi) : null;
+}
+
+// Cambiar una nota de una digitación por otra altura, en la misma cuerda.
+function withPitch(v, string, midi, tuning) {
+  const fret = midi - tuning[string];
+  if (fret < 0 || fret > MAX_FRET) return null;
+  const frets = v.frets.with(string, fret);
+  return playable(frets) ? { ...measure(voicingOf(null, frets, tuning)), altered: true } : null;
+}
+
+// Conducir una secuencia: para los acordes dados, qué digitación de cada uno y qué voz
+// en cada cuerda, de manera que cada voz haga lo que se le pide.
+//
+//   steps    [{ symbol, frets, seats?, locked? }]  la armonización de partida
+//   plans    un plan por voz, de arriba abajo; cuántos hay es cuántas voces suenan
+//   weights  ver WEIGHTS
+//
+// Las voces cromáticas y los pedales pueden pisar una nota que no es del acorde: se
+// paga (`chord`), no se prohíbe. Las notas fijadas se respetan siempre. Es un haz y no
+// un óptimo: devuelve una buena, o null si en esta afinación no hay ninguna.
+export function conduct({ steps, fragments, plans, weights = defaultWeights(), opt, tuning = TUNINGS[0].midis, bass = null }) {
+  const n = plans.length;
+  const melody = fragments.map(f => f.main.midi);
+  // Los pesos van de 0 a 1 y 0.5 es lo normal.
+  const w = Object.fromEntries(Object.keys(WEIGHTS).map(k => [k, 2 * (weights[k] ?? 0.5)]));
+  const pedals = plans.flatMap(p => (p.type === "pedal" && p.note !== null ? [p.note] : []));
+  const current = seatsOf(steps, tuning);
+
+  const pools = steps.map((step, k) => {
+    const s = structureOf(step.symbol);
+    const fixed = (step.locked ?? []).filter(x => step.frets[x] >= 0).map(string => ({
+      string, fret: step.frets[string],
+      voice: current.n === n ? current.seats[k].indexOf(string) : null,
+    }));
+    const price = v => {
+      let cost = 0.6 * w.melody * voicingCost(v, s, fragments[k], { ...opt, density: n });
+      if (bass) for (const m of v.midis) cost += w.bass * ((hear(m - bass[k]) === "rub" ? 1.5 : 0) + (m < bass[k] ? 0.6 : 0));
+      return cost;
+    };
+    const force = v => {
+      const frets = [...v.frets];
+      for (const x of fixed) frets[x.string] = x.fret;
+      if (frets.every((f, i) => f === v.frets[i])) return v;
+      return playable(frets) ? { ...measure(voicingOf(null, frets, tuning)), altered: true } : null;
+    };
+    const seen = new Set();
+    const ranked = [...shapesFor(step.symbol, tuning), measure(voicingOf(step.symbol, step.frets, tuning))]
+      .map(v => (fixed.length ? force(v) : v))
+      .filter(v => v && v.midis.length === n && !seen.has(v.frets.join()) && seen.add(v.frets.join()))
+      .map(v => ({ v, k, fixed, price, cost: price(v) + (v.altered ? 2 * w.chord : 0) }))
+      .sort((a, b) => a.cost - b.cost);
+    // Las que ya traen un pedal pedido entran aunque no estén entre las primeras.
+    const withPedal = pedals.length ? ranked.slice(SHAPES).filter(x => x.v.midis.some(m => pedals.includes(m))).slice(0, 40) : [];
+    return [...ranked.slice(0, SHAPES), ...withPedal];
+  });
+  if (!n || !pools.length || pools.some(pool => !pool.length)) return null;
+
+  const deal = deals(n, n);
+  const straight = [Array.from({ length: n }, (_, v) => v)];
+  const place = (state, x, deals) => {
+    const notes = sounding(x.v.frets, tuning);
+    let best = null;
+    for (const order of deals) {
+      if (x.fixed.some(f => f.voice !== null && f.voice >= 0 && notes[order[f.voice]].string !== f.string)) continue;
+      const midis = order.map(r => notes[r].midi);
+      const deltas = midis.map((m, v) => (state ? m - state.midis[v] : 0));
+      const home = state?.home ?? midis;
+      let cost = 2 * w.cross * crossings(midis);
+      plans.forEach((plan, v) => {
+        const target = plan.note ?? home[v];
+        const hit = midis[v] === target;
+        if (!state) { if (plan.type === "pedal" && !hit) cost += 4; return; }
+        const ref = plan.ref === "melody" || !(plan.ref < n) ? melody[x.k] - melody[x.k - 1] : deltas[plan.ref];
+        cost += voiceCost(plan, { d: deltas[v], m: midis[v], home: home[v], ref, dir: plan.dir, hit }, w);
+        if (notes[order[v]].string !== state.seats.at(-1)[v]) cost += 0.25 * w.hand;
+      });
+      if (!best || cost < best.cost) best = { cost, midis, home, seats: order.map(r => notes[r].string) };
+    }
+    if (!best) return null;
+    return {
+      cost: (state?.cost ?? 0) + best.cost + x.cost + (state ? w.hand * linkCost(state.chain.at(-1), x.v, HAND) : 0),
+      midis: best.midis, home: best.home,
+      chain: [...(state?.chain ?? []), x.v],
+      seats: [...(state?.seats ?? []), best.seats],
+    };
+  };
+
+  // Lo que una voz cromática o un pedal querría aquí, metido a la fuerza en las
+  // digitaciones que ya tienen una nota al lado.
+  const bend = (state, pool) => {
+    const out = [];
+    const seen = new Set(pool.map(x => x.v.frets.join()));
+    plans.forEach((plan, v) => {
+      if (!BEHAVIORS[plan.type].alters) return;
+      const want = plan.type === "pedal" ? plan.note ?? state.home[v] : state.midis[v] + plan.dir;
+      for (const x of pool.slice(0, ALTERED)) {
+        if (x.v.midis.includes(want)) continue;
+        for (const note of sounding(x.v.frets, tuning)) {
+          if (Math.abs(note.midi - want) > 3 || x.fixed.some(f => f.string === note.string)) continue;
+          const bent = withPitch(x.v, note.string, want, tuning);
+          if (!bent || seen.has(bent.frets.join())) continue;
+          seen.add(bent.frets.join());
+          out.push({ ...x, v: bent, cost: x.price(bent) + 2 * w.chord });
+        }
+      }
+    });
+    return out;
+  };
+
+  // Empezar donde se estaba, si se puede: es la misma armonización, conducida.
+  const start = steps[0].frets.join();
+  let beam = pools[0].map(x => place(null, x, straight)).filter(Boolean)
+    .map((s, i) => ({ ...s, cost: s.cost - (pools[0][i].v.frets.join() === start ? 1.5 : 0) }));
+  beam = beam.sort((a, b) => a.cost - b.cost).slice(0, 3 * BEAM);
+  for (const pool of pools.slice(1)) {
+    beam = beam
+      .flatMap(state => [...pool, ...bend(state, pool)].map(x => place(state, x, deal)))
+      .filter(Boolean)
+      .sort((a, b) => a.cost - b.cost)
+      .slice(0, BEAM);
+  }
+  const best = beam[0];
+  return best ? {
+    cost: best.cost,
+    steps: best.chain.map((v, k) => ({
+      symbol: v.altered ? null : v.symbol, frets: v.frets, seats: best.seats[k], position: v.position, altered: !!v.altered,
+      locked: steps[k].locked ?? [],
+    })),
+  } : null;
+}
+
+// Lo pedido, tal como se guarda: { plans, weights }. Lo que no se entienda, de fábrica.
+export function readLead(lead) {
+  const weights = defaultWeights();
+  for (const k of Object.keys(weights)) if (lead?.weights?.[k] >= 0 && lead.weights[k] <= 1) weights[k] = lead.weights[k];
+  const plans = Array.isArray(lead?.plans) && lead.plans.length >= 2 && lead.plans.length <= 6 ? lead.plans.map((p, _, all) => makePlan(
+    Object.hasOwn(BEHAVIORS, p?.type) ? p.type : "minimal",
+    {
+      ref: Number.isInteger(p?.ref) && p.ref >= 0 && p.ref < all.length ? p.ref : "melody",
+      dir: p?.dir === 1 ? 1 : -1,
+      note: Number.isInteger(p?.note) ? p.note : null,
+    },
+  )) : null;
+  return { plans, weights };
+}
+
+// ── Estrategias para comparar ───────────────────────────────────────────────
+
+// Puntos de partida con carácter distinto. Donde hay varias voces que podrían llevar
+// la línea se prueban un par y se enseña la que mejor sale.
+export const STRATEGIES = [
+  {
+    id: "minimal", name: "Movimiento mínimo",
+    why: "Cada voz va a lo que tiene más cerca sin salirse de los acordes. Los acordes se funden, y puede pasar inadvertido.",
+    plans: n => [Array.from({ length: n }, () => makePlan("minimal"))],
+  },
+  {
+    id: "chromatic", name: "Línea cromática que baja",
+    why: "Una voz de dentro cae de semitono en semitono aunque se salga del acorde; las demás la sujetan.",
+    plans: n => (n > 3 ? [1, 2] : [1]).map(v => Array.from({ length: n }, (_, i) => (i === v ? makePlan("chromatic", { dir: -1 }) : makePlan("common")))),
+  },
+  {
+    id: "pedal", name: "Nota pedal",
+    why: "Una nota no se mueve pase lo que pase debajo. Donde no es del acorde, tensa.",
+    plans: n => [0, 1].map(v => Array.from({ length: n }, (_, i) => (i === v ? makePlan("pedal") : makePlan("minimal")))),
+  },
+  {
+    id: "contrary", name: "Contraria a la melodía",
+    why: "Cuando la melodía sube, la voz de arriba de la guitarra baja, y al revés: se abren y se cierran.",
+    plans: n => [Array.from({ length: n }, (_, i) => (i === 0 ? makePlan("contrary") : makePlan("minimal")))],
+  },
+  {
+    id: "one", name: "Una camina, las demás aguantan",
+    why: "Una voz va por grados y las otras se quedan quietas mientras el acorde las deje.",
+    plans: n => [1, n - 1].map(v => Array.from({ length: n }, (_, i) => (i === v ? makePlan("step") : makePlan("common")))),
+  },
+];
+
+export function strategy(s, n, args) {
+  return s.plans(n)
+    .map(plans => { const out = conduct({ ...args, plans }); return out && { ...out, plans }; })
+    .filter(Boolean)
+    .sort((a, b) => a.cost - b.cost)[0] ?? null;
+}
+
+// ── Editar a mano ───────────────────────────────────────────────────────────
+// Todas devuelven pasos nuevos, y ninguna exige que el resultado sea un acorde con
+// nombre ni que la mano llegue: eso se cuenta (`playable`), no se impide.
+
+// Llevar una voz a otra altura en un acorde: en su cuerda si cabe y la mano llega; si
+// no, en una cuerda libre; y si tampoco, en su cuerda igualmente. Null si se sale del
+// mástil. El acorde deja de llamarse como la propuesta.
+export function setVoicePitch(steps, k, v, midi, tuning) {
+  const { seats } = seatsOf(steps, tuning);
+  const own = seats[k]?.[v];
+  if (own == null) return null;
+  const { frets, locked = [] } = steps[k];
+  const options = tuning
+    .map((open, string) => ({ string, fret: midi - open }))
+    .filter(o => o.fret >= 0 && o.fret <= MAX_FRET && (o.string === own || frets[o.string] < 0))
+    .map(o => ({ ...o, frets: frets.with(own, -1).with(o.string, o.fret) }));
+  const pick = options.find(o => o.string === own && playable(o.frets))
+    ?? options.find(o => playable(o.frets)) ?? options.find(o => o.string === own);
+  if (!pick) return null;
+  // Se fijan los repartos de todos: cambiar una nota no debe cambiar quién es quién.
+  return steps.map((s, i) => (i !== k ? { ...s, seats: seats[i] } : {
+    ...s, symbol: null, frets: pick.frets,
+    seats: seats[k].with(v, pick.string),
+    locked: locked.map(x => (x === own ? pick.string : x)),
+  }));
+}
+
+// Desde el acorde k, la voz a sigue por donde iba la b y al revés. Es lo que hace
+// falta cuando el reparto propuesto no es el que oyes: no cambia ni una nota.
+export function swapVoices(steps, k, a, b, tuning) {
+  const { seats } = seatsOf(steps, tuning);
+  return steps.map((s, i) => ({ ...s, seats: i < k ? seats[i] : seats[i].with(a, seats[i][b]).with(b, seats[i][a]) }));
+}
+
+export function toggleLock(steps, k, v, tuning) {
+  const string = seatsOf(steps, tuning).seats[k]?.[v];
+  if (string == null) return steps;
+  const locked = steps[k].locked ?? [];
+  return steps.with(k, { ...steps[k], locked: locked.includes(string) ? locked.filter(x => x !== string) : [...locked, string] });
+}
+
+// Las mismas alturas, en otras cuerdas: nada cambia al oído y todo en la mano. Cada
+// voz conserva su nota; las fijadas no se mueven de sitio.
+export function fingerings(steps, k, tuning) {
+  const { n, seats } = seatsOf(steps, tuning);
+  const { frets, locked = [] } = steps[k];
+  const voices = seats[k].map((string, v) => ({ v, string })).filter(x => x.string !== null);
+  const out = [];
+  const walk = (i, acc, row) => {
+    if (i === voices.length) {
+      const used = acc.map((f, s) => (f >= 0 ? s : -1)).filter(s => s >= 0);
+      if (used.at(-1) - used[0] === used.length - 1 && playable(acc)) out.push({ ...steps[k], frets: acc, seats: row });
+      return;
+    }
+    const { v, string } = voices[i];
+    const midi = tuning[string] + frets[string];
+    for (let s = 0; s < 6; s++) {
+      const fret = midi - tuning[s];
+      if (acc[s] >= 0 || fret < 0 || fret > MAX_FRET || (locked.includes(string) && s !== string)) continue;
+      walk(i + 1, acc.with(s, fret), row.with(v, s));
+    }
+  };
+  walk(0, [-1, -1, -1, -1, -1, -1], new Array(n).fill(null));
+  const near = handAt(frets) ?? 1;
+  return out.sort((a, b) => Math.abs((handAt(a.frets) ?? near) - near) - Math.abs((handAt(b.frets) ?? near) - near));
+}
+
+// ── Dibujarlo ───────────────────────────────────────────────────────────────
+
+// El recorrido de las voces: el tiempo hacia la derecha y la altura hacia arriba, con
+// los diagramas encima. Es el mapa de voces de las otras pestañas con la altura a
+// escala, que es lo que deja ver un cruce, un salto o dos líneas que se abren.
+// Seguida y gruesa, la nota que se queda en su cuerda; seguida y fina, la que se queda
+// pero cambia de cuerda; a trazos, la que se mueve; punteada, la que ha callado.
+//
+// `heads` es { position, title, sub } por acorde; `outside`, las líneas de otros
+// instrumentos ({ cls, midis }), que se dibujan sin mezclarse. Cada nota de guitarra es
+// un <g class="vnode"> con data-voice y data-step, para quien lo monte.
+export function contourSvg(lines, heads, { outside = [], sel = null } = {}) {
+  const CW = 118, TOP = 96, ST = 9, X0 = 58;
+  const all = [...lines.flat().filter(Boolean).map(c => c.midi), ...outside.flatMap(o => o.midis)];
+  const hi = Math.max(...all), lo = Math.min(...all);
+  const y = midi => TOP + 14 + (hi - midi) * ST;
+  const W = X0 * 2 + CW * (heads.length - 1), H = y(lo) + 18;
+  const el = [`<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">`];
+  // Dos notas a menos de dos semitonos se pisarían: la segunda se corre a un lado.
+  const xs = heads.map((_, k) => {
+    const col = [...lines.map((l, v) => ({ id: v, midi: l[k]?.midi })), ...outside.map((o, i) => ({ id: `o${i}`, midi: o.midis[k] }))]
+      .filter(c => c.midi !== undefined).sort((a, b) => b.midi - a.midi);
+    const at = new Map();
+    let side = 0;
+    col.forEach((c, i) => {
+      side = i && (col[i - 1].midi - c.midi) * ST < 16 ? (side + 1) % 3 : 0;
+      at.set(c.id, X0 + CW * k + [0, 36, -36][side]);
+    });
+    return at;
+  });
+  heads.forEach((h, k) => {
+    const x = X0 + CW * k;
+    if (h.position) el.push(shapeSvg(h.position).replace("<svg ", `<svg class="shape" x="${x - 20}" y="0" width="40" height="44" `));
+    el.push(`<text class="title" x="${x}" y="60" text-anchor="middle" font-size="12">${h.title}</text>`,
+      `<text class="sub" x="${x}" y="74" text-anchor="middle" font-size="9.5">${h.sub}</text>`);
+  });
+  const edge = (cls, x1, m1, x2, m2, text) => {
+    el.push(`<line class="${cls}" x1="${x1 + 17}" y1="${y(m1)}" x2="${x2 - 17}" y2="${y(m2)}"/>`);
+    if (text) el.push(`<text class="delta ${cls}" x="${(x1 + x2) / 2}" y="${(y(m1) + y(m2)) / 2 - 3}" text-anchor="middle" font-size="9">${text}</text>`);
+  };
+  const box = (x, midi, text) => `<rect x="${x - 17}" y="${y(midi) - 8}" width="34" height="16" rx="4"/>`
+    + `<text x="${x}" y="${y(midi) + 3.5}" text-anchor="middle" font-size="10">${text}</text>`;
+  outside.forEach((o, i) => {
+    o.midis.forEach((m, k) => {
+      if (k) edge(`outside ${o.cls}`, xs[k - 1].get(`o${i}`), o.midis[k - 1], xs[k].get(`o${i}`), m, "");
+    });
+    o.midis.forEach((m, k) => el.push(`<g class="onode ${o.cls}">${box(xs[k].get(`o${i}`), m, pitchName(m))}</g>`));
+  });
+  lines.forEach((line, v) => {
+    const on = sel ? (sel.voice === v ? " on" : " off") : "";
+    let last = null;
+    line.forEach((c, k) => {
+      if (!c) return;
+      if (last !== null) {
+        const kind = c.gap ? "gap" : c.still ? "still" : c.delta === 0 ? "held" : Math.abs(c.delta) > 4 ? "move leap" : "move";
+        edge(`v${v} ${kind}${on}`, xs[last].get(v), line[last].midi, xs[k].get(v), c.midi, c.delta ? `${c.delta > 0 ? "+" : "−"}${Math.abs(c.delta)}` : "");
+      }
+      last = k;
+    });
+  });
+  lines.forEach((line, v) => line.forEach((c, k) => {
+    if (!c) return;
+    const x = xs[k].get(v);
+    const picked = sel?.voice === v && sel.step === k;
+    const what = [voiceName(v, lines.length), pitchName(c.midi), `${6 - c.string}ª cuerda, ${c.fret ? `traste ${c.fret}` : "al aire"}`,
+      c.delta !== null && !c.sameString && "cambia de cuerda", c.crossed && "cruzada con otra voz", c.locked && "fijada"].filter(Boolean).join(" · ");
+    el.push(`<g class="vnode v${v}${picked ? " picked" : ""}${sel && sel.voice !== v ? " off" : ""}" data-voice="${v}" data-step="${k}" tabindex="0" role="button" aria-label="${what}"><title>${what}</title>`
+      + box(x, c.midi, pitchName(c.midi))
+      + `<text class="string${c.delta !== null && !c.sameString ? " moved" : ""}" x="${x + 19}" y="${y(c.midi) - 2}" font-size="7.5">${6 - c.string}ª${c.locked ? " ●" : ""}${c.crossed ? " ×" : ""}</text></g>`);
+  }));
+  el.push("</svg>");
+  return el.join("");
+}

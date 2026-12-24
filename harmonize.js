@@ -137,11 +137,21 @@ export const ALL = Array.from({ length: 12 }, (_, root) => Object.entries(STRUCT
   return { symbol, root, suffix, color, chromas: chord.notes.map(Note.chroma), third: steps.includes(3) || steps.includes(4) };
 })).flat();
 
+// La estructura de un símbolo cualquiera, también de los que no están en el
+// repertorio (un acorde retocado a mano se llama como lo que suena).
+export function structureOf(symbol) {
+  const known = ALL.find(s => s.symbol === symbol);
+  if (known) return known;
+  const chord = Chord.get(symbol.split("/")[0]);
+  const chromas = chord.notes.map(Note.chroma);
+  return { symbol, root: chromas[0] ?? -1, suffix: chord.aliases?.[0] ?? "", color: 0, chromas, third: true };
+}
+
 // ── Sonoridad: la melodía contra la guitarra ────────────────────────────────
 
 // Cómo se oye cada distancia real entre dos notas. El semitono y la novena menor
 // rozan; a más de dos octavas el roce se deshace en color.
-function hear(distance) {
+export function hear(distance) {
   const d = Math.abs(distance), pc = d % 12;
   if (pc === 0) return "double";
   if (pc === 1) return d > 24 ? "color" : "rub";
@@ -170,7 +180,7 @@ export function sonority(melody, midis) {
 
 // Lo que un voicing tiene de suyo, sin melodía. `mud`: notas demasiado juntas
 // en el registro grave, donde se emborronan. `cluster`: notas a un tono o menos.
-function measure(v) {
+export function measure(v) {
   let mud = 0, cluster = 0;
   for (let i = 1; i < v.midis.length; i++) {
     const gap = v.midis[i] - v.midis[i - 1];
@@ -228,7 +238,7 @@ const expectedRubs = (s, fragment) => fragment.notes.reduce((sum, n) =>
 
 // Lo que cuesta tocarla así: contra cada nota del fragmento, según su peso, y por
 // cómo cae en la guitarra.
-function voicingCost(v, s, fragment, opt) {
+export function voicingCost(v, s, fragment, opt) {
   let cost = 0;
   for (const n of fragment.notes) {
     let c = 0;
@@ -258,7 +268,7 @@ function voicingCost(v, s, fragment, opt) {
 }
 
 const shapes = new Map();
-function shapesFor(symbol, tuning) {
+export function shapesFor(symbol, tuning) {
   const key = `${symbol}|${tuning.join()}`;
   if (!shapes.has(key)) shapes.set(key, generateShapes(symbol, tuning, Infinity, { loose: true }).map(measure));
   return shapes.get(key);
@@ -390,14 +400,26 @@ export function describe(symbol, frets, fragment, tuning) {
 
 // ── Lo elegido, en este navegador ───────────────────────────────────────────
 // Va aparte de la pieza: la melodía es lo dado y esto, una lectura suya. Cada
-// elección es { symbol, frets, tuning } por fragmento; `symbol` null si es a mano.
+// elección es { symbol, frets, tuning, seats, locked } por fragmento: `symbol` null si es
+// a mano; `seats`, qué cuerda lleva cada voz (voices.js), o null para que se deduzca;
+// `locked`, las cuerdas que no se tocan al conducir. `base` es la propuesta de la que
+// salió cada una, para poder comparar y volver; `lead`, lo pedido a las voces.
 
 export const KEY = "jangle.harmony";
 const within = (v, lo, hi, d) => (Number.isFinite(v) && v >= lo && v <= hi ? v : d);
 
+const ints = (a, n, lo, hi) => Array.isArray(a) && (n === null || a.length === n) && a.every(x => Number.isInteger(x) && x >= lo && x <= hi);
+const validChoices = choices => Object.fromEntries(Object.entries(choices ?? {})
+  .filter(([, c]) => ints(c?.frets, 6, -1, 15) && ints(c?.tuning, 6, 0, 127))
+  .map(([id, c]) => [id, {
+    symbol: typeof c.symbol === "string" && Chord.get(c.symbol).tonic ? c.symbol : null,
+    frets: c.frets, tuning: c.tuning,
+    seats: Array.isArray(c.seats) && c.seats.length <= 6 && ints(c.seats.filter(x => x !== null), null, 0, 5) ? c.seats : null,
+    locked: ints(c.locked, null, 0, 5) ? c.locked : [],
+  }]));
+
 export function parseHarmony(raw) {
-  const { opt = {}, choices = {} } = JSON.parse(raw) ?? {};
-  const midis = (a, lo, hi) => Array.isArray(a) && a.length === 6 && a.every(x => Number.isInteger(x) && x >= lo && x <= hi);
+  const { opt = {}, choices, base, lead } = JSON.parse(raw) ?? {};
   return {
     opt: {
       freedom: within(opt.freedom, 0, 1, DEFAULTS.freedom),
@@ -407,9 +429,9 @@ export function parseHarmony(raw) {
       register: REGISTERS.some(r => r.id === opt.register) ? opt.register : DEFAULTS.register,
       everyNote: opt.everyNote === true,
     },
-    choices: Object.fromEntries(Object.entries(choices)
-      .filter(([, c]) => midis(c?.frets, -1, 15) && midis(c?.tuning, 0, 127))
-      .map(([id, c]) => [id, { symbol: typeof c.symbol === "string" && Chord.get(c.symbol).tonic ? c.symbol : null, frets: c.frets, tuning: c.tuning }])),
+    choices: validChoices(choices),
+    base: validChoices(base),
+    lead: lead && typeof lead === "object" ? lead : {}, // lo valida voices.js, que es quien sabe leerlo
   };
 }
 
@@ -417,7 +439,7 @@ export function readHarmony(storage) {
   try {
     return parseHarmony((storage ?? globalThis.localStorage).getItem(KEY) ?? "{}");
   } catch {
-    return { opt: { ...DEFAULTS }, choices: {} };
+    return { opt: { ...DEFAULTS }, choices: {}, base: {}, lead: {} };
   }
 }
 

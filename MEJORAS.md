@@ -435,6 +435,15 @@ el centro tonal, que hoy salen siempre con la tabla de `NOTES`.
 enfoque. Se apoya en `generateShapes` (modo `loose`), `readings` (la lectura de `identify`) y `linkCost`.
 
 **Lo que conviene decidir antes de la fase 3:** los pesos están puestos de oído sobre dos melodías, sin medir contra nada;
-el bajo externo se guarda pero no entra en el coste, porque falta alinearlo con los fragmentos; el generador no admite
+el generador no admite
 cuerdas mudas en medio, que deja fuera los voicings de jazz tipo `3x443x`; los nombres salen con la tabla de `NOTES` (`C#m` y no
 `Dbm` en La bemol); y los modos distintos de mayor y menor no existen: un re dórico se lee como menor con una nota prestada.
+
+### Fase 3, conducción de voces — hecha (2026-12-24)
+
+`voices.js`: identidad explícita (`seats`), comportamientos por voz, búsqueda en haz, estrategias, edición y dibujo.
+
+**Lo que queda abierto:** los costes están puestos de oído; todas las voces suenan en todos los acordes conducidos (una voz solo
+calla si se edita así); la búsqueda deja cruzar un par de puestos, no más; el movimiento frente a la melodía se mide con la nota
+principal de cada fragmento, no con las de paso; el bajo externo solo cuenta con una nota por fragmento o por nota de melodía; y no se
+oye nada: escuchar cada voz por separado sería lo que más ayudaría a decidir.

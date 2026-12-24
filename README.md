@@ -309,6 +309,26 @@ una vez con cada enfoque, con su mapa de voces.
 El acorde elegido se ve en un mástil y se retoca pulsando trastes; entonces pasa a llamarse como lo que suena. Lo
 elegido se guarda en este navegador, aparte de la melodía, y solo vale en la afinación en la que se eligió.
 
+### Las voces
+
+Con acorde en todos los fragmentos, la secuencia se lee en horizontal: **cada nota de la guitarra es parte de una línea**.
+El dibujo pone la altura a escala, con los diagramas encima y la melodía (y el bajo externo, si lo hay) en gris.
+
+Son tres preguntas, y no se mezclan: cuánto cambia la **altura**, si la mano se queda en el **sitio** y si es la **misma
+voz**. La identidad se declara: `voices.js` guarda en qué cuerda va cada voz en cada acorde. Propone un reparto —cerca, sin
+cruzarse sin motivo, siguiendo hacia donde iba—, y si no es el que oyes, *desde aquí es…* lo cambia sin tocar una nota. El
+emparejamiento de los demás mapas (`pairVoices`) mira dos acordes, nunca cruza voces y corta la línea si cambia el número de notas:
+mide continuidad, pero no dice quién es quién.
+
+A cada voz se le pide algo: moverse poco, guardar notas comunes, ir por grados, ir al contrario de la melodía o de otra voz, quedarse
+cuando la otra se mueve, ir cromática, ser pedal en una nota o ir a su aire. **Son preferencias**, y nueve pesos dicen cuánto importa lo
+demás. *Conducir* busca a la vez las digitaciones y el reparto: lo musical se cobra voz a voz y lo físico sale del motor de siempre (`linkCost`).
+Las voces cromáticas y los pedales pueden pisar notas de fuera del acorde: cuesta, no se prohíbe.
+
+Debajo salen cinco maneras de conducir los mismos acordes, con lo que se oye y lo que hace la mano contado por separado. Y a
+mano se puede mover una nota, fijarla para que no se toque, tocar las mismas notas en otras cuerdas, comparar con la propuesta de
+partida, volver a ella y deshacer.
+
 ## Mapa de voces: qué se queda y qué se mueve
 
 Debajo de cada arreglo de Cejilla y Afinaciones —y arriba, para la progresión tal

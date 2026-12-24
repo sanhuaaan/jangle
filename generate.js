@@ -41,6 +41,13 @@ function fingersNeeded(frets) {
   return (barre ? 1 : atMin) + fretted.filter(f => f > min).length;
 }
 
+// Si una mano llega: cuatro dedos y la ventana de siempre. Es la misma vara para lo
+// que se genera y para lo que se retoca a mano.
+export function playable(frets) {
+  const fretted = frets.filter(f => f > 0);
+  return fingersNeeded(frets) <= FINGERS && (!fretted.length || Math.max(...fretted) - Math.min(...fretted) < SPAN);
+}
+
 // Unos trastes, con todo lo que el motor de costes y los diagramas necesitan
 // saber de ellos. Null si no suena nada.
 export function voicingOf(symbol, frets, tuning = TUNINGS[0].midis) {

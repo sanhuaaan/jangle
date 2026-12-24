@@ -475,6 +475,55 @@
     #harmony .relations .double { color: var(--muted); }
     #harmony-paths { list-style: none; padding: 0; margin: 0; }
     #harmony-paths > li { padding: 0.6rem 0; border-bottom: var(--line) solid var(--separator); }
+    /* Voces: el recorrido dibujado, los planes y las maneras de conducir. */
+    #harmony {
+      --v0: #9db0ea; --v1: #6fc79c; --v2: #e0b060; --v3: #d18fd6; --v4: #7cc8d8; --v5: #c9c96b;
+    }
+    #voices-map { overflow-x: auto; overscroll-behavior-x: contain; margin: 0.6rem 0 0; }
+    #voices-map svg { display: block; }
+    #voices-map .shape { color: #c8c8d8; }
+    #voices-map text { font-family: system-ui, sans-serif; fill: var(--text); }
+    #voices-map .title { font-weight: 600; }
+    #voices-map .sub, #voices-map .string { fill: var(--muted); }
+    #voices-map .string.moved { fill: #d98c6b; }
+    #voices-map line { stroke-width: 1.5; }
+    #voices-map line.still { stroke-width: 3.5; }
+    #voices-map line.move { stroke-dasharray: 4 3; }
+    #voices-map line.gap { stroke-dasharray: 1 5; }
+    #voices-map .delta { fill: var(--muted); }
+    #voices-map .delta.leap { fill: #d98c6b; font-weight: 600; }
+    #voices-map .vnode { cursor: pointer; outline: none; }
+    #voices-map .vnode rect { fill: var(--panel); stroke-width: 1.25; }
+    #voices-map .vnode:hover rect, #voices-map .vnode:focus-visible rect { fill: var(--panel-high); stroke-width: 2.5; }
+    #voices-map .vnode.picked rect { fill: #22302a; stroke-width: 2.5; }
+    #voices-map .off { opacity: 0.35; }
+    #voices-map .onode rect { fill: var(--bg); stroke: var(--borderr-field); stroke-dasharray: 2.5 2; }
+    #voices-map .onode text { fill: var(--muted); }
+    #voices-map line.outside { stroke: var(--borderr-field); }
+    #voices-map .v0 { stroke: var(--v0); } #voices-map .v1 { stroke: var(--v1); } #voices-map .v2 { stroke: var(--v2); }
+    #voices-map .v3 { stroke: var(--v3); } #voices-map .v4 { stroke: var(--v4); } #voices-map .v5 { stroke: var(--v5); }
+    #voices-map text, #voices-map .vnode text { stroke: none; }
+    #voices-body span.v0, #voices-body strong.v0 { color: var(--v0); } #voices-body span.v1, #voices-body strong.v1 { color: var(--v1); }
+    #voices-body span.v2, #voices-body strong.v2 { color: var(--v2); } #voices-body span.v3, #voices-body strong.v3 { color: var(--v3); }
+    #voices-body span.v4, #voices-body strong.v4 { color: var(--v4); } #voices-body span.v5, #voices-body strong.v5 { color: var(--v5); }
+    #voices-cell .head { margin: 0.6rem 0 0; font-size: 0.9rem; color: var(--muted); }
+    #voices-facts { margin-top: 0.5rem; }
+    #voices-status { color: var(--error); }
+    #voices-status:empty { display: none; }
+    #voices-body select { font-size: 0.8rem; padding: 0.1rem 0.35rem; border-radius: var(--radius); background: var(--panel); color: var(--text); border: var(--line) solid var(--border); }
+    #voices-body .ways { list-style: none; padding: 0; margin: 0.6rem 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(22rem, 100%), 1fr)); gap: 0.6rem; }
+    #voices-body .ways > li { border: var(--line) solid var(--border); border-radius: var(--radius); padding: 0.6rem 0.8rem; min-width: 0; }
+    #voices-body .ways .head { margin: 0; font-weight: 600; }
+    .voicetext p { margin: 0.1rem 0 0; font-family: ui-monospace, monospace; font-size: 0.8rem; }
+    .voicetext span { display: inline-block; min-width: 9.5rem; font-family: system-ui, sans-serif; }
+    #voices-plans { list-style: none; padding: 0; margin: 0.5rem 0; font-size: 0.85rem; }
+    #voices-plans li { padding: 0.15rem 0; }
+    #voices-plans .name { display: inline-block; min-width: 8.5rem; }
+    #voices-body summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); width: fit-content; }
+    #voices-weights { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.2rem 1.5rem; padding: 0.4rem 0; }
+    #voices-weights label { display: flex; justify-content: space-between; gap: 0.6rem; font-size: 0.85rem; color: var(--muted); }
+    #voices-weights input { flex: none; width: 6rem; padding: 0; border: none; background: none; accent-color: var(--accent); }
+    #voices-body .lead { display: flex; align-items: center; gap: 0.8rem; font-size: 0.85rem; color: var(--muted); }
     /* Cuatro pestañas no caben a tamaño normal en un móvil. */
     @media (max-width: 30rem) { .tabs label { padding: 0.4rem 0.45rem; font-size: 0.85rem; } }
     .line { font-family: ui-monospace, monospace; font-size: 0.85rem; color: var(--accent-soft); margin: 0.2rem 0 0; }
@@ -745,6 +794,28 @@
       <button type="button" id="harmony-more" class="apply">ver otras seis</button>
       <h3>La melodía entera, de varias maneras</h3>
       <ul id="harmony-paths"></ul>
+      <h3>Las voces</h3>
+      <p id="voices-hint" class="why"></p>
+      <div id="voices-body" hidden>
+        <div id="voices-map"></div>
+        <p class="why hint">Gruesa, la nota no se toca; fina, es la misma en otra cuerda; a trazos, se mueve. El número pequeño
+          es la cuerda, en naranja si cambia; × es un cruce y ● una nota fijada. En gris, lo que no toca la guitarra.</p>
+        <div id="voices-cell"></div>
+        <div id="voices-facts"></div>
+        <div id="voices-board" class="board" hidden></div>
+        <p id="voices-status" class="why" role="status"></p>
+        <ul id="voices-compare" class="ways"></ul>
+        <p class="cuts"><button type="button" id="voices-undo" class="apply">deshacer</button></p>
+        <h3>Qué hace cada voz</h3>
+        <p class="why">Son preferencias, no reglas: si no dan para todo, ceden. Lo fijado a mano no se toca.</p>
+        <ul id="voices-plans"></ul>
+        <details><summary>Cuánto importa cada cosa</summary><div id="voices-weights"></div></details>
+        <p class="lead"><button type="button" id="voices-lead">Conducir</button>
+          <label>con <select id="voices-count"><option>3</option><option>4</option><option>5</option><option>6</option></select> voces</label></p>
+        <h3>Otras maneras de conducirla</h3>
+        <p class="why">Los mismos acordes de partida. Con borde verde, los que se salen del suyo para que una voz haga su línea.</p>
+        <ul id="voices-ways" class="ways"></ul>
+      </div>
     </section>
   </section>
   </main>
