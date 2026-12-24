@@ -536,6 +536,16 @@ export function pathFor(fragments, key, opt, tuning) {
   return beam[0]?.chain ?? [];
 }
 
+// El acorde que se pone solo donde no hay ninguno: la primera propuesta que se note, o sea,
+// que no sea el de antes ni el de después ni vuelva al de hace dos. `chosen` es lo elegido por fragmento, o null.
+export function chordFor(fragments, k, chosen, key, opt, tuning) {
+  const voicing = c => (c ? voicingOf(c.symbol, c.frets, tuning) : null);
+  const list = proposeFor(fragments[k], key, opt, tuning, { prev: voicing(chosen[k - 1]), next: voicing(chosen[k + 1]) }, 8);
+  const near = [k - 1, k + 1, k - 2].map(i => chosen[i]?.symbol);
+  const first = n => list.find(c => !near.slice(0, n).includes(c.voicings[0].symbol));
+  return (first(3) ?? first(1) ?? list[0])?.voicings[0] ?? null;
+}
+
 // ── Contarlo ────────────────────────────────────────────────────────────────
 
 // Lo que hay que enseñar de un voicing puesto debajo de un fragmento. Vale igual

@@ -25,7 +25,7 @@ import {
 import { createPlayer } from "./sound.js";
 import {
   APPROACHES, REGISTERS, ROLES, keyOf, fragmentsOf, proposeFor, pathFor, describe, readHarmony, writeHarmony, SOURCES,
-  carryChoices, progressionOf, MODES, keyName, modeChords, natureText, structureOf, voiceChord,
+  carryChoices, chordFor, progressionOf, MODES, keyName, modeChords, natureText, structureOf, voiceChord,
 } from "./harmonize.js";
 import { voicingOf, playable } from "./generate.js";
 import { PROFILES, COLUMNS, readExplore, explore, distance, storyOf, highlights, compareRow } from "./counterpoint.js";
@@ -902,6 +902,7 @@ document.querySelector("#clear").addEventListener("click", () => {
 // mástil dice siempre en cuál se está.
 
 const melodyLine = document.querySelector("#melody-line");
+const melodyFillChords = document.querySelector("#melody-fill-chords");
 const melodyBoard = document.querySelector("#melody-board");
 const melodyEdit = document.querySelector("#melody-edit");
 const melodyHint = document.querySelector("#melody-hint");
@@ -943,6 +944,7 @@ melodyMode.append(el("option", { value: "", textContent: "sin decir" }),
 let piece = readPiece();
 let melodySel = null; // índice de la nota que se está cambiando
 let melodyPast = []; // piezas anteriores, para deshacer
+const chordsThen = new WeakMap(); // y qué acordes tenía cada una, por si el cambio se llevó alguno
 const edits = []; // en qué orden se ha cambiado la melodía o las voces, para deshacer desde el arreglo
 
 // Todo cambio pasa por aquí: se guarda, se puede deshacer y se repinta.
@@ -951,11 +953,15 @@ function setPiece(next, sel = melodySel, past = [...melodyPast, piece]) {
   const before = { line: piece.melody, fragments: fragmentsNow() };
   if (past.length > melodyPast.length) edits.push("melody");
   melodyPast = past;
+  chordsThen.set(piece, harmony.choices);
   piece = next;
   if (before.line !== piece.melody) {
     const after = { line: piece.melody, fragments: fragmentsNow() };
     harmony.choices = carryChoices(harmony.choices, before, after);
     harmony.base = carryChoices(harmony.base, before, after);
+    // Al deshacer, un trozo que vuelve trae el acorde que tenía, no el del vecino que lo había absorbido.
+    const then = chordsThen.get(piece), still = new Set(before.fragments.map(f => f.id));
+    if (then) for (const f of after.fragments) if (!still.has(f.id) && then[f.id]) harmony.choices[f.id] = then[f.id];
     saveHarmony();
   }
   melodySel = sel !== null && sel < piece.melody.notes.length ? sel : null;
@@ -1041,14 +1047,19 @@ function paintChanges() {
   const fragments = fragmentsNow();
   [...melodyLine.children].forEach((li, i) => {
     const here = fragments.filter(f => f.start === i), starts = here.some(f => !f.offset);
-    const names = here.map(f => { const c = chosenFor(f); return c ? describe(c.symbol, c.frets, f, tuning.midis)?.symbol ?? "acorde" : "acorde"; });
+    const names = here.map(f => { const c = chosenFor(f); return c ? describe(c.symbol, c.frets, f, tuning.midis)?.symbol ?? "acorde" : "+ acorde"; });
+    const empty = starts && !chosenFor(here[0]);
     const b = li.querySelector(".change"), { name } = piece.melody.notes[i];
     b.textContent = [...(starts ? [] : ["–"]), ...names].join(" › ");
     b.setAttribute("aria-pressed", starts);
-    b.setAttribute("aria-label", `Acorde nuevo en la ${i + 1}ª nota, ${name}`);
-    b.disabled = !i; // el primero siempre empieza ahí
-    b.title = !i ? "Aquí empieza el primer acorde" : starts ? `Quitar el cambio: ${name} seguirá con el acorde anterior` : `Cambiar de acorde en ${name}`;
+    b.classList.toggle("empty", empty);
+    b.setAttribute("aria-label", `Acorde nuevo en la ${i + 1}ª nota, ${name}: ${b.textContent}`);
+    b.disabled = !i && !empty; // el primero siempre empieza ahí
+    b.title = empty ? `Poner un acorde en ${name}` : !i ? "Aquí empieza el primer acorde" : starts ? `Quitar el cambio: ${name} seguirá con el acorde anterior` : `Cambiar de acorde en ${name}`;
   });
+  const missing = fragments.filter(f => !chosenFor(f)).length;
+  melodyFillChords.hidden = !missing;
+  melodyFillChords.textContent = missing === fragments.length ? "poner acorde en todos" : `poner acorde en ${missing === 1 ? "el que falta" : `los ${missing} que faltan`}`;
 }
 function renderMelodyBoard() {
   const { notes } = piece.melody;
@@ -1116,15 +1127,38 @@ document.querySelector("#melody-form").addEventListener("submit", e => {
 melodyLine.addEventListener("click", e => {
   const li = e.target.closest("li"), change = e.target.closest(".change");
   if (change) {
-    const i = Number(li.dataset.i), next = setChange(piece.melody, i, change.ariaPressed !== "true");
-    // Abajo se abre el acorde que ahora lleva esa nota.
-    harmonySel = fragmentsOf(next, { ...harmony.opt, meter: piece.meter }).findIndex(f => f.notes.some(n => n.index === i));
+    // Donde no hay acorde se pone uno, para que se vea y se oiga en el arreglo; donde lo hay, se
+    // quita el cambio y sigue el de antes. Abajo queda abierto el que ahora lleva esa nota.
+    const i = Number(li.dataset.i), empty = change.classList.contains("empty"), put = empty || change.ariaPressed !== "true";
+    const at = line => fragmentsOf(line, { ...harmony.opt, meter: piece.meter }).findIndex(f => f.notes.some(n => n.index === i));
+    const next = empty ? piece.melody : setChange(piece.melody, i, put);
+    harmonySel = at(next);
     setMelody(next);
+    if (put) putChords([harmonySel]);
     melodyLine.children[i].querySelector(".change").focus();
     return;
   }
   if (li) selectNote(Number(li.dataset.i) === melodySel ? null : Number(li.dataset.i));
 });
+melodyFillChords.addEventListener("click", () => {
+  putChords(fragmentsNow().flatMap((f, k) => (chosenFor(f) ? [] : [k])));
+});
+// Poner en esos fragmentos la mejor propuesta con los mandos y los vecinos que haya. Es un
+// punto de partida como otro: se cambia abajo.
+function putChords(ks) {
+  const fragments = fragmentsNow(), { lenders } = harmony.opt;
+  const key = { ...keyOf(piece), ...(lenders && { lenders }) };
+  // Si está todo por hacer se busca la melodía entera de una vez, que encadena mejor que ir uno a uno.
+  const path = ks.length > 1 && ks.length === fragments.length ? pathFor(fragments, key, harmony.opt, tuning.midis) : [];
+  for (const k of ks) {
+    const chosen = fragments.map((f, i) => (i === k ? null : chosenFor(f)));
+    const v = path[k] ?? chordFor(fragments, k, chosen, key, harmony.opt, tuning.midis);
+    if (v) choose(fragments[k], v.symbol, v.frets);
+    else melodyStatus.textContent = "No sale ningún acorde ahí en esta afinación: prueba con otros mandos en Armonizar.";
+  }
+  if (now?.score.chords[ks[0]] && ks.length === 1) pick = { who: null, at: now.score.chords[ks[0]].start };
+  harmonyPicked();
+}
 let dragged = null;
 const dropTarget = e => (dragged === null ? null : e.target.closest("#melody-line li"));
 melodyLine.addEventListener("dragstart", e => {

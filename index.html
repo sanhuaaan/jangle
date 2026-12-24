@@ -426,6 +426,7 @@
       background: none; color: var(--muted); border: var(--line) dashed var(--border); border-radius: var(--radius);
     }
     #melody-line .change[aria-pressed="true"] { background: var(--panel-high); color: var(--accent-soft); border: var(--line) solid var(--accent); }
+    #melody-line .change.empty[aria-pressed="true"] { background: none; color: var(--muted); }
     #melody-line .change:not(:disabled):hover { color: var(--text); border-color: var(--accent-soft); }
     #melody-line .change:disabled { opacity: 1; cursor: default; }
     #melody-line:empty + p { display: none; }
@@ -877,7 +878,8 @@
     <p class="why">Una melodía nota a nota: la que canta alguien, la de un saxo o la que tocas tú. Pulsa en
       el mástil o escríbela. No hace falta que quepa en la guitarra.</p>
     <ol id="melody-line"></ol>
-    <p class="why">Encima de cada nota, dónde cambia el acorde. Púlsalo para poner o quitar el cambio.</p>
+    <p class="why">Encima de cada nota, qué acorde empieza ahí. Pulsa donde no haya para poner uno, o el que hay para quitarlo.
+      <button type="button" id="melody-fill-chords" class="apply"></button></p>
     <div id="melody-edit" hidden>
       <span class="group">
         <button type="button" data-shift="-12" title="Una octava abajo">−8ª</button>

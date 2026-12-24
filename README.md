@@ -282,8 +282,8 @@ sitios donde está esa misma altura, para llevarla allí. Con la nota selecciona
 subir o bajar, mover, repetir (que es como se inserta en medio), quitar y decir cuánto dura. Arrastrar
 reordena, y **Deshacer** vuelve atrás. Todo se guarda en este navegador; no va en la URL.
 
-**Encima de cada nota se ve si ahí empieza un acorde**, con su nombre cuando ya está elegido; una raya quiere decir que sigue el anterior. Pulsarlo pone o quita el cambio, y es
-lo mismo que *juntar con el anterior* y *acorde nuevo en…* de *Armonizar*. Un acorde dura hasta el cambio siguiente.
+**Encima de cada nota se ve si ahí empieza un acorde**, y cuál; una raya quiere decir que sigue el anterior. Pulsar donde no hay acorde **pone uno**, la mejor propuesta con los mandos de *Armonizar* y los vecinos que tenga
+(`chordFor`), que se ve y se oye enseguida en *El arreglo*; pulsar el que hay quita el cambio. *Poner acorde en los que faltan* rellena el resto. Son puntos de partida: se cambian en *Armonizar*. Un acorde dura hasta el cambio siguiente.
 
 El mástil sigue la afinación del identificador. Lo que manda es la altura: una nota escrita sin decir
 dónde sale a trazos en su traste más bajo, una colocada en otra afinación pierde el sitio hasta que vuelvas a

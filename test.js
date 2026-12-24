@@ -33,7 +33,7 @@ import {
   gridSvg, overlaySvg, tracksOf, linksOf, silencesOf, pedalsOf, crossingsOf, motionsOf, noteAt, cellAt, momentAt, tensionsAt, tensionText, chordAt, diffOf, intervalName,
 } from "./arrange.js";
 import { createPlayer, due } from "./sound.js";
-import { carryChoices, progressionOf, MODES, modeChords, lendersOf, natureOf, natureText, voiceChord } from "./harmonize.js";
+import { carryChoices, chordFor, progressionOf, MODES, modeChords, lendersOf, natureOf, natureText, voiceChord } from "./harmonize.js";
 import { PROFILES, explore, distance, storyOf, highlights, compareRow, readExplore, weightsOf } from "./counterpoint.js";
 import { originOf, relationOf, structureOf, optionsAt, SOURCES } from "./harmonize.js";
 import {
@@ -2580,4 +2580,17 @@ test("enviar a progresión: inversiones, huecos y acordes retocados", () => {
     { symbol: null, under: "C", frets: [-1, 0, 2, 2, 1, 0] },          // retocado hasta sonar Am
   ];
   assert.deepEqual(progressionOf(steps, steps.map(() => f), STANDARD), ["C/E", "G7", "Am"]);
+});
+
+test("poner un acorde donde falta: se nota y es una propuesta de ese trozo", () => {
+  const fragments = fragmentsOf(lineOf("C4 E4 G4 C5 A4 F4"), { everyNote: true });
+  const chosen = fragments.map(() => null);
+  fragments.forEach((f, k) => {
+    const v = chordFor(fragments, k, chosen, D_MAJOR, DEFAULTS, STANDARD);
+    assert.ok(v && v.frets.length === 6);
+    if (k) assert.notEqual(v.symbol, chosen[k - 1].symbol, "un cambio que no cambia no se oye");
+    chosen[k] = v;
+  });
+  const middle = chordFor(fragments, 2, chosen.with(2, null), D_MAJOR, DEFAULTS, STANDARD);
+  assert.ok(![chosen[1].symbol, chosen[3].symbol].includes(middle.symbol));
 });
