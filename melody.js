@@ -1,15 +1,19 @@
 import { Chord, Note } from "tonal";
 import { noteName } from "./notes.js";
 import { MAX_FRET } from "./guitar.js";
+import { parseFigure, figureCode, meterOf, meterText } from "./time.js";
 
 // El modelo de la pestaña Melodía. Una pieza junta lo que viene dado de fuera:
 //
-//   { version, melody, bass, key, chords }
+//   { version, melody, bass, key, chords, meter, tempo }
 //
 // - `melody` y `bass` son líneas: dos voces externas (un saxo, quien canta, un
 //   bajo), del mismo tipo y sin relación con lo que toque la guitarra. Nada aquí
 //   supone que sus notas estén dentro de un acorde ni que quepan en el mástil.
-// - `key` es el centro tonal y `chords` una progresión; los dos, opcionales.
+// - `key` es el centro tonal, con su modo (los de harmonize.js), y `chords` una progresión;
+//   los dos, opcionales.
+// - `meter` es el compás ({ beats, unit }) o null, y `tempo` los pulsos por minuto, solo
+//   para escucharla.
 //
 // Las voces de guitarra que se construyan entre las dos NO van aquí: serán el
 // resultado de leer una pieza, y habrá muchos posibles para la misma. Guardarlas
@@ -17,35 +21,41 @@ import { MAX_FRET } from "./guitar.js";
 //
 // Una línea es `{ notes }`, y cada nota:
 //
-//   { midi, name, duration, position, change }
+//   { midi, name, duration, rest, position, change, splits }
 //
 // - `midi` es la altura real y la que manda. `name` es cómo se ha escrito
 //   (Db4 y C#4 son el mismo midi), y siempre nombra ese midi.
-// - `duration` va en tiempos, o null si no se ha dicho. El orden es el del
-//   array, y cuándo empieza cada nota se deduce (`timeline`): guardar además un
-//   índice o un inicio sería tener que cuadrarlos al reordenar.
+// - `duration` va en negras, o null si no se ha dicho. El orden es el del
+//   array, y cuándo empieza cada nota se deduce (`timeline`, en time.js): guardar además
+//   un índice o un inicio sería tener que cuadrarlos al reordenar.
+// - `rest` es el silencio que lleva delante, en negras. Va en la nota y no como una nota
+//   muda para que nadie tenga que saltarse notas que no lo son.
 // - `position` es { string, fret } (0 = 6ª, como en todo Jangle), o null si nadie
 //   ha elegido dónde tocarla.
 // - `change` dice si aquí cambia el acorde: true, false, o null para que lo
 //   decida la lectura de la línea (harmonize.js). Es de la nota y no de una lista
 //   de cortes aparte para que sobreviva a mover e insertar.
+// - `splits` son los cambios de acorde que ocurren MIENTRAS suena, en negras desde que
+//   empieza: así una nota larga atraviesa varios acordes. Sin duración no significan nada.
 //
 // Todas las operaciones devuelven una pieza o una línea nueva: así deshacer es
 // guardar la anterior.
 
 export const KEY = "jangle.melody";
+// "major" y "minor" son el jónico y el eólico: se llaman así desde antes de que hubiera más.
+export const MODE_IDS = ["major", "dorian", "phrygian", "lydian", "mixolydian", "minor", "locrian"];
 const VERSION = 1;
 
 export const emptyLine = () => ({ notes: [] });
-export const emptyPiece = () => ({ version: VERSION, melody: emptyLine(), bass: null, key: null, chords: null });
+export const emptyPiece = () => ({ version: VERSION, melody: emptyLine(), bass: null, key: null, chords: null, meter: null, tempo: null });
 
 // ── Notas ───────────────────────────────────────────────────────────────────
 
 // La octava es la que suena: la 6ª al aire es E2 y la 1ª, E4.
 export const pitchName = midi => `${noteName(midi)}${Math.floor(midi / 12) - 1}`;
 
-export const makeNote = (midi, { name = pitchName(midi), duration = null, position = null, change = null } = {}) =>
-  ({ midi, name, duration, position, change });
+export const makeNote = (midi, { name = pitchName(midi), duration = null, rest = 0, position = null, change = null, splits = [] } = {}) =>
+  ({ midi, name, duration, rest, position, change, splits });
 
 const PITCH = /^([a-g])(##|bb|#|b)?(-?\d)?$/i;
 
@@ -61,8 +71,30 @@ export function parseNote(text) {
   return makeNote(midi, { name });
 }
 
-// Varias de golpe, separadas como los acordes del campo de arriba.
-export const parseNotes = text => text.split(/[\s,|]+/).filter(Boolean).map(parseNote);
+// Varias de golpe, separadas como los acordes del campo de arriba. El ritmo es opcional: la
+// figura va detrás de dos puntos ("D4:n", "E4:c.", "F4:1.5") y un guion es un silencio ("-:n").
+export function parseNotes(text) {
+  const out = [];
+  let rest = 0;
+  for (const token of text.split(/[\s,|]+/).filter(Boolean)) {
+    const [what, figure, ...more] = token.split(":");
+    const beats = figure === undefined ? null : parseFigure(figure);
+    if (more.length || (figure !== undefined && beats === null)) throw new Error(`No entiendo la duración de "${token}": usa r, b, n, c o s (redonda, blanca, negra, corchea, semicorchea), con punto si lleva puntillo, o un número de negras.`);
+    if (what === "-") {
+      if (beats === null) throw new Error("Di cuánto dura el silencio: -:n, por ejemplo.");
+      rest += beats;
+      continue;
+    }
+    out.push({ ...parseNote(what), duration: beats, rest });
+    rest = 0;
+  }
+  if (rest) throw new Error("Un silencio va delante de una nota, y detrás del último no hay ninguna.");
+  return out;
+}
+
+// Lo contrario: una línea como se escribiría.
+export const lineText = line => line.notes
+  .map(n => `${n.rest ? `-:${figureCode(n.rest)} ` : ""}${n.name}${n.duration === null ? "" : `:${figureCode(n.duration)}`}`).join(" ");
 
 // La posición elegida, si con esta afinación sigue dando esa altura. Al cambiar
 // de afinación no se borra: volver a la de antes la recupera.
@@ -86,15 +118,31 @@ export function moveNote(line, from, to) {
 export const setDuration = (line, i, duration) =>
   ({ ...line, notes: line.notes.with(i, { ...line.notes[i], duration }) });
 
+export const setRest = (line, i, rest) =>
+  ({ ...line, notes: line.notes.with(i, { ...line.notes[i], rest }) });
+
+// La misma figura para todas las que no tienen: es quien escribe quien lo dice, no Jangle.
+export const fillDurations = (line, duration) =>
+  ({ ...line, notes: line.notes.map(n => (n.duration === null ? { ...n, duration } : n)) });
+
+// Poner o quitar un cambio de acorde dentro de una nota, `offset` negras después de empezar.
+export function toggleSplit(line, i, offset) {
+  const { splits } = line.notes[i];
+  const next = splits.includes(offset) ? splits.filter(x => x !== offset) : [...splits, offset].sort((a, b) => a - b);
+  return { ...line, notes: line.notes.with(i, { ...line.notes[i], splits: next }) };
+}
+// Los que caen de verdad dentro: acortar una nota no borra los que se quedan fuera.
+export const splitsOf = note => (note.duration === null ? [] : note.splits.filter(x => x > 0 && x < note.duration));
+
 export const setChange = (line, i, change) =>
   ({ ...line, notes: line.notes.with(i, { ...line.notes[i], change }) });
 
-// Cambiar la altura conserva el sitio en la secuencia y la duración. La posición
+// Cambiar la altura conserva el sitio en la secuencia y el ritmo. La posición
 // es la de la nota nueva; si solo cambia la grafía, sigue valiendo la que había.
 export function setPitch(line, i, note) {
   const old = line.notes[i];
   const position = note.position ?? (note.midi === old.midi ? old.position : null);
-  return { ...line, notes: line.notes.with(i, { ...note, duration: old.duration, change: old.change, position }) };
+  return { ...line, notes: line.notes.with(i, { ...note, duration: old.duration, rest: old.rest, change: old.change, splits: old.splits, position }) };
 }
 
 // Subir o bajar sin salirse de la cuerda mientras quepa, que es lo que haría la
@@ -109,17 +157,6 @@ export function shiftNote(line, i, semitones, tuning) {
   return setPitch(line, i, makeNote(midi, { position }));
 }
 
-// Cuándo empieza cada nota, en tiempos desde el principio. A partir de la
-// primera sin duración ya no se sabe: null, en vez de inventarse una negra.
-export function timeline(line) {
-  let start = 0;
-  return line.notes.map((note, index) => {
-    const at = start;
-    start = start === null || note.duration === null ? null : start + note.duration;
-    return { ...note, index, start: at };
-  });
-}
-
 // ── Guardar en este navegador ───────────────────────────────────────────────
 
 const validNote = n => {
@@ -129,6 +166,8 @@ const validNote = n => {
   return makeNote(n.midi, {
     name: typeof n.name === "string" && Note.midi(n.name) === n.midi ? n.name : undefined,
     duration: Number.isFinite(n.duration) && n.duration > 0 ? n.duration : null,
+    rest: Number.isFinite(n.rest) && n.rest > 0 ? n.rest : 0,
+    splits: (Array.isArray(n.splits) ? n.splits : []).filter(x => Number.isFinite(x) && x > 0),
     position: at && inside(at.string, 5) && inside(at.fret, MAX_FRET) ? { string: at.string, fret: at.fret } : null,
     change: typeof n.change === "boolean" ? n.change : null,
   });
@@ -149,8 +188,10 @@ export function parsePiece(raw) {
     version: VERSION,
     melody: validLine(data.melody),
     bass: bass.notes.length ? bass : null,
-    key: typeof tonic === "string" && Note.get(tonic).pc ? { tonic, mode: ["major", "minor"].includes(mode) ? mode : null } : null,
+    key: typeof tonic === "string" && Note.get(tonic).pc ? { tonic, mode: MODE_IDS.includes(mode) ? mode : null } : null,
     chords: chords.length ? chords : null,
+    meter: data.meter ? meterOf(meterText(data.meter)) : null,
+    tempo: data.tempo >= 20 && data.tempo <= 300 ? data.tempo : null,
   };
 }
 

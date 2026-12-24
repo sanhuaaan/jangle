@@ -17,7 +17,7 @@ import {
 } from "./library.js";
 import {
   KEY as MELODY_KEY, emptyPiece, emptyLine, makeNote, parseNote, parseNotes, placedAt, pitchName, insertNotes, removeNote,
-  moveNote, setPitch, setDuration, setChange, shiftNote, timeline, parsePiece, readPiece, writePiece,
+  moveNote, setPitch, setDuration, setChange, shiftNote, setRest, fillDurations, toggleSplit, lineText, parsePiece, readPiece, writePiece,
 } from "./melody.js";
 import {
   APPROACHES, DEFAULTS, ALL, rolesOf, fragmentsOf, keyOf, sonority, candidates, proposeFor, pathFor, describe,
@@ -25,8 +25,12 @@ import {
 } from "./harmonize.js";
 import {
   BEHAVIORS, STRATEGIES, seatsOf, linesOf, motion, against, report, makePlan, defaultWeights, readLead, bassFor, conduct, strategy,
-  setVoicePitch, swapVoices, toggleLock, fingerings, contourSvg, cellRoles, shiftLine, invertLine, conductVoice,
+  setShift, setVoicePitch, swapVoices, toggleLock, fingerings, contourSvg, cellRoles, shiftLine, invertLine, conductVoice,
 } from "./voices.js";
+import { figureName, parseFigure, meterOf, barLength, pulseOf, strength, whereText, timeline, filled, rhythmOf, spansOf } from "./time.js";
+import { scoreOf, happenings, shiftTrouble, gridSvg } from "./score.js";
+import { createPlayer, due } from "./sound.js";
+import { MODES, modeChords, lendersOf, natureOf, natureText, voiceChord } from "./harmonize.js";
 import { PROFILES, explore, distance, storyOf, highlights, compareRow, readExplore, weightsOf } from "./counterpoint.js";
 import { originOf, relationOf, structureOf, optionsAt, SOURCES } from "./harmonize.js";
 import {
@@ -1656,14 +1660,14 @@ test("armonizar: retocado a mano se llama como lo que suena", () => {
 test("armonizar: lo elegido se guarda aparte y se lee con cuidado", () => {
   const box = new Map();
   const storage = { getItem: k => box.get(k) ?? null, setItem: (k, v) => box.set(k, v) };
-  const bm = { symbol: "Bm7", under: null, frets: [-1, 2, 0, 2, 0, -1], tuning: STANDARD, seats: [4, 3, 2, 1], locked: [2] };
+  const bm = { symbol: "Bm7", under: null, frets: [-1, 2, 0, 2, 0, -1], tuning: STANDARD, seats: [4, 3, 2, 1], locked: [2], shift: null };
   const harmony = { opt: { ...DEFAULTS, freedom: 0.3 }, choices: { "62#1": bm }, base: { "62#1": { ...bm, locked: [] } }, lead: { plans: [] }, explore: { profile: "free" } };
   writeHarmony(harmony, storage);
   assert.deepEqual(readHarmony(storage), harmony);
   assert.deepEqual(parseHarmony('{"opt":{"freedom":9,"register":"x"},"choices":{"a":{"frets":[1]}}}'), { opt: DEFAULTS, choices: {}, base: {}, lead: {}, explore: {} });
   // Lo guardado en la fase 2 no traía voces: se sigue leyendo.
   const old = JSON.stringify({ opt: DEFAULTS, choices: { x: { symbol: "C", frets: [-1, 3, 2, 0, 1, 0], tuning: STANDARD } } });
-  assert.deepEqual(parseHarmony(old).choices.x, { symbol: "C", under: null, frets: [-1, 3, 2, 0, 1, 0], tuning: STANDARD, seats: null, locked: [] });
+  assert.deepEqual(parseHarmony(old).choices.x, { symbol: "C", under: null, frets: [-1, 3, 2, 0, 1, 0], tuning: STANDARD, seats: null, locked: [], shift: null });
   assert.deepEqual(readHarmony({ getItem: () => "{roto" }), { opt: DEFAULTS, choices: {}, base: {}, lead: {}, explore: {} });
 });
 
@@ -2009,4 +2013,307 @@ test("contrapunto: el perfil guardado se lee con cuidado", () => {
   assert.deepEqual(readExplore({ profile: "free" }), { profile: "free", weights: weightsOf(free), sources: Object.keys(SOURCES) });
   const mine = readExplore({ profile: "soft", weights: { line: 0.2, move: 9 }, sources: ["tritone", "nada"] });
   assert.deepEqual([mine.weights.line, mine.weights.move, mine.sources], [0.2, 0.6, ["tritone"]]);
+});
+
+// ── El tiempo ───────────────────────────────────────────────────────────────
+
+const FOUR = meterOf("4/4");
+const pieceOf = (text, { bass = null, meter = FOUR } = {}) => ({ ...emptyPiece(), melody: lineOf(text), bass: bass && lineOf(bass), meter });
+const shape = (symbol, frets, extra = {}) => ({ symbol, frets, ...extra });
+const C_SHAPE = [-1, 3, 2, 0, 1, -1], G_SHAPE = [-1, 2, 0, 0, 0, -1];
+
+test("tiempo: figuras, silencios y puntillos se escriben y se leen igual", () => {
+  const text = "D4:n E4:c. -:s F4 G4:r. -:n A4:1.25";
+  const line = lineOf(text);
+  assert.deepEqual(line.notes.map(n => n.duration), [1, 0.75, null, 6, 1.25]);
+  assert.deepEqual(line.notes.map(n => n.rest), [0, 0, 0.25, 0, 1]);
+  assert.equal(lineText(line), text);
+  assert.equal(parseFigure("1/2"), 0.5);
+  assert.equal(figureName(0.5), "corchea");
+  assert.throws(() => parseNotes("D4:x"), /duración/);
+  assert.throws(() => parseNotes("D4:n -"), /cuánto dura/);
+  assert.throws(() => parseNotes("D4:n -:n"), /detrás del último/);
+});
+
+test("tiempo: el compás dice qué pesa, y sin compás no pesa nada", () => {
+  assert.deepEqual([0, 1, 2, 3, 0.5, 4].map(t => strength(t, FOUR)), [3, 1, 2, 1, 0, 3]);
+  const six = meterOf("6/8");
+  assert.deepEqual([barLength(six), pulseOf(six)], [3, 1.5]);
+  assert.deepEqual([0, 0.5, 1.5, 3].map(t => strength(t, six)), [3, 0, 2, 3]);
+  assert.deepEqual([0, 1, 2].map(t => strength(t, meterOf("3/4"))), [3, 1, 1]);
+  assert.equal(strength(0, null), null);
+  assert.equal(meterOf("9/9"), null);
+  assert.equal(whereText(5.5, FOUR), "compás 2, tiempo 2,5");
+  assert.equal(whereText(1.5, six), "compás 1, tiempo 2");
+  assert.equal(whereText(2, null), "negra 3");
+});
+
+test("tiempo: los silencios corren lo que viene detrás, y lo que no se sabe no se inventa", () => {
+  assert.deepEqual(timeline(lineOf("D4:n -:c E4:c F4:b")).map(n => n.start), [0, 1.5, 2]);
+  assert.deepEqual(timeline(lineOf("-:n D4:n E4")).map(n => n.start), [1, 2]);
+  const line = lineOf("D4:n E4 F4:b");
+  assert.deepEqual(timeline(line).map(n => n.start), [0, 1, null]);
+  assert.deepEqual(["D4 E4", "D4:n E4", "D4:n E4:c"].map(t => rhythmOf(lineOf(t))), ["none", "some", "all"]);
+  assert.deepEqual(filled(line).notes.map(n => !!n.assumed), [false, true, false]);
+  assert.equal(line.notes[1].duration, null, "suponer no escribe");
+  assert.deepEqual(fillDurations(line, 0.5).notes.map(n => n.duration), [1, 0.5, 2]);
+});
+
+test("tiempo: varias notas comparten acorde, y una nota atraviesa varios", () => {
+  const line = toggleSplit(lineOf("D4:c E4:c F#4:n A4:r"), 3, 2);
+  const f = fragmentsOf(line, { meter: FOUR });
+  assert.deepEqual(f.map(x => [x.at, x.duration]), spansOf(f, line).map(x => [x.start, x.duration]));
+  const held = f.at(-1);
+  assert.deepEqual([held.at, held.duration, held.offset, held.main.held, held.id], [4, 2, 2, true, "~69#1"]);
+  assert.equal(f.at(-2).main.midi, held.main.midi);
+  assert.ok(f.some(x => x.notes.length > 1), "y las de paso siguen con el acorde anterior");
+  assert.equal(toggleSplit(line, 3, 2).notes[3].splits.length, 0);
+  // Un cambio que ya no cae dentro no cuenta, pero no se pierde.
+  assert.equal(fragmentsOf(setDuration(line, 3, 1)).length, f.length - 1);
+  // Sin duración no hay dentro.
+  assert.equal(fragmentsOf(toggleSplit(lineOf("D4 E4"), 0, 1), { everyNote: true }).length, 2);
+});
+
+test("tiempo: sin ritmo los fragmentos son los de siempre", () => {
+  const f = fragmentsOf(lineOf("D4 F#4 A4"));
+  assert.ok(f.every(x => !("at" in x) && !("stress" in x)));
+  const timed = fragmentsOf(lineOf("D4:n F#4:s A4:r"), { meter: FOUR });
+  assert.ok(timed[2].stress > timed[1].stress, "un acorde largo se nota más que uno corto");
+  // En tiempo fuerte una nota por grados deja de ser de paso.
+  const strong = meter => fragmentsOf(lineOf("C4:b D4:b E4:b"), { meter })[0].notes.length;
+  assert.deepEqual([strong(null), strong(FOUR)], [2, 1]);
+});
+
+test("tiempo: lo nuevo se guarda, y lo viejo se sigue leyendo", () => {
+  const piece = { ...pieceOf("-:n D4:n E4:b", { bass: "D2:b A1:b" }), melody: toggleSplit(lineOf("-:n D4:n E4:b"), 1, 1), key: { tonic: "D", mode: "dorian" }, tempo: 72 };
+  assert.deepEqual(parsePiece(JSON.stringify(piece)), piece);
+  const old = { version: 1, melody: { notes: [{ midi: 62, name: "D4", duration: null, position: null, change: null }] }, bass: null, key: { tonic: "D", mode: "minor" }, chords: null };
+  const read = parsePiece(JSON.stringify(old));
+  assert.deepEqual(read.melody.notes, [makeNote(62)]);
+  assert.deepEqual([read.meter, read.tempo, read.key.mode], [null, null, "minor"]);
+  const bad = parsePiece(JSON.stringify({ ...old, meter: { beats: 9, unit: 9 }, tempo: 9999, melody: { notes: [{ midi: 60, rest: -2, splits: ["a", 1] }] } }));
+  assert.deepEqual([bad.meter, bad.tempo, bad.melody.notes[0].rest, bad.melody.notes[0].splits], [null, null, 0, [1]]);
+});
+
+// ── La partitura ────────────────────────────────────────────────────────────
+
+const scoreFor = (piece, steps, opt = { everyNote: true }) => scoreOf({ piece, fragments: fragmentsOf(piece.melody, { ...opt, meter: piece.meter }), steps, tuning: STANDARD });
+
+test("partitura: melodía, bajo y voces en el mismo tiempo, y lo quieto es una sola nota", () => {
+  const score = scoreFor(pieceOf("E4:b D4:b", { bass: "C2:n G2:n G1:b" }), [shape("C", C_SHAPE), shape("G", G_SHAPE)]);
+  const of = who => score.events.filter(e => e.who === who).map(e => [pitchName(e.midi), e.start, e.duration]);
+  assert.deepEqual(of("melody"), [["E4", 0, 2], ["D4", 2, 2]]);
+  assert.deepEqual(of("bass"), [["C2", 0, 1], ["G2", 1, 1], ["G1", 2, 2]]);
+  assert.deepEqual(of(0), [["C4", 0, 2], ["B3", 2, 2]]);
+  assert.deepEqual(of(1), [["G3", 0, 4]], "la 3ª al aire no se vuelve a tocar");
+  assert.deepEqual(score.events.filter(e => e.group === "inner").map(e => e.who).filter((v, i, l) => l.indexOf(v) === i), [1, 2]);
+  assert.deepEqual([score.length, score.assumed], [4, false]);
+});
+
+test("partitura: sin ritmo suena, pero marcado como supuesto y sin analizar", () => {
+  const score = scoreFor(pieceOf("E4 D4", { meter: null }), [shape("C", C_SHAPE), shape("G", G_SHAPE)]);
+  assert.ok(score.assumed && score.events.filter(e => e.who === "melody").every(e => e.assumed));
+  assert.deepEqual(happenings(score), []);
+  assert.match(gridSvg(score), /assumed/);
+  // Y con fragmentos sin acorde suena lo que haya.
+  assert.equal(scoreFor(pieceOf("E4:n D4:n"), [null, shape("G", G_SHAPE)]).events.filter(e => typeof e.who === "number").length, 4);
+});
+
+test("partitura: una voz que llega tarde es un retardo, y si se adelanta, una anticipación", () => {
+  const piece = pieceOf("G4:b G4:b"), steps = [shape("C", C_SHAPE), shape("G", G_SHAPE)];
+  const late = setShift(steps, 1, 0, 1, STANDARD);
+  const score = scoreFor(piece, late);
+  assert.deepEqual(score.events.filter(e => e.who === 0).map(e => [e.midi, e.start, e.duration]), [[60, 0, 3], [59, 3, 1]]);
+  const what = happenings(score).filter(h => h.who === 0);
+  assert.deepEqual(what.map(h => [h.kind, h.at, h.until, h.where]), [["retardation", 2, 3, "compás 1, tiempo 3"]]);
+  assert.match(what[0].text, /C4.*viene de C.*sobre G.*baja a B3/);
+  const early = happenings(scoreFor(piece, setShift(steps, 1, 0, -0.5, STANDARD))).filter(h => h.who === 0);
+  assert.deepEqual(early.map(h => [h.kind, h.at, h.until]), [["anticipation", 1.5, 2]]);
+  assert.deepEqual(happenings(scoreFor(piece, steps)).filter(h => h.who === 0), []);
+  assert.equal(setShift(late, 1, 0, 0, STANDARD)[1].shift, null);
+  // Un desfase más largo que el acorde no se puede cumplir, y no descuadra nada.
+  assert.equal(scoreFor(piece, setShift(steps, 1, 0, 5, STANDARD)).events.find(e => e.who === 0).duration, 2);
+});
+
+test("partitura: si el desfase no se puede tocar, se dice", () => {
+  const steps = [shape("C", C_SHAPE), shape("G", G_SHAPE)];
+  assert.equal(shiftTrouble(setShift(steps, 1, 0, 1, STANDARD), 1, 0, STANDARD), null, "misma cuerda, y la mano llega");
+  assert.equal(shiftTrouble(steps, 1, 0, STANDARD), null);
+  // La voz viene de la 3ª cuerda, que en el acorde nuevo es de otra.
+  const cross = [{ symbol: null, frets: [-1, -1, 2, 5, -1, -1], seats: [3, 2] }, { symbol: null, frets: [-1, -1, -1, 0, 3, -1], seats: [4, 3] }];
+  assert.match(shiftTrouble(setShift(cross, 1, 0, 1, STANDARD), 1, 0, STANDARD), /3ª cuerda ya la usa/);
+});
+
+test("partitura: la melodía contra los acordes, sin juzgar", () => {
+  const kinds = (text, steps) => happenings(scoreFor(pieceOf(text), steps, {})).filter(h => h.who === "melody").map(h => h.kind);
+  assert.deepEqual(kinds("E4:n D4:n C4:b", [shape("C", C_SHAPE), shape("C", C_SHAPE)]), ["passing"]);
+  assert.deepEqual(kinds("E4:n F4:n E4:b", [shape("C", C_SHAPE), shape("C", C_SHAPE)]), ["neighbor"]);
+  // F4 cae con el acorde, se apoya y resuelve.
+  assert.deepEqual(happenings(scoreFor(pieceOf("F4:n E4:b."), [shape("C", C_SHAPE), shape("C", C_SHAPE)])).filter(h => h.who === "melody").map(h => h.kind), ["appoggiatura"]);
+  // La nota larga atraviesa el cambio: con G es 1ª y con C, 5ª. Y el C4 que cuelga sobre G sin caer.
+  const long = { ...pieceOf("G4:r"), melody: toggleSplit(lineOf("G4:r"), 0, 2) };
+  const across = happenings(scoreFor(long, [shape("G", G_SHAPE), shape("C", C_SHAPE)])).filter(h => h.who === "melody");
+  assert.deepEqual(across.map(h => [h.kind, h.at]), [["change", 2]]);
+  const hung = { ...pieceOf("C4:r"), melody: toggleSplit(lineOf("C4:r"), 0, 2) };
+  assert.deepEqual(happenings(scoreFor(hung, [shape("C", C_SHAPE), shape("G", G_SHAPE)])).filter(h => h.who === "melody").map(h => h.kind), ["suspension"]);
+});
+
+test("partitura: el bajo con ritmo se alinea por tiempo y no por número de notas", () => {
+  const at = (text, bass) => { const piece = pieceOf(text, { bass }); return bassFor(piece, fragmentsOf(piece.melody, { everyNote: true, meter: FOUR })); };
+  assert.deepEqual(at("E4:n D4:n G4:b", "C2:b. -:c G2:c"), [36, 36, 36]);
+  assert.deepEqual(at("E4:n D4:n G4:b", "C2:n -:n G2:b"), [36, null, 43]);
+  const fragments = fragmentsOf(lineOf("A4:n C5:n B4:n G4:n E4:n A4:n"), { everyNote: true });
+  const out = conduct({ ...SCENE, fragments, plans: plansOf("minimal", "minimal", "minimal"), bass: [45, null, 43, 40, null, 45] });
+  assert.equal(out.steps.length, 6);
+});
+
+test("partitura: conducir no pierde los desfases, y cambiar de voz se los lleva", () => {
+  const steps = setShift(SCENE.steps, 2, 1, 0.5, STANDARD);
+  assert.deepEqual(conduct({ ...SCENE, steps, plans: plansOf("minimal", "minimal", "minimal", "minimal") }).steps[2].shift, [0, 0.5, 0, 0]);
+  assert.deepEqual(swapVoices(steps, 1, 1, 2, STANDARD)[2].shift, [0, 0, 0.5, 0]);
+});
+
+// ── El sonido ───────────────────────────────────────────────────────────────
+
+test("sonido: qué toca programar en cada momento", () => {
+  const events = [{ start: 0, duration: 4 }, { start: 1, duration: 1 }, { start: 2, duration: 1 }];
+  assert.deepEqual(due(events, 1, 2).map(e => e.start), [1]);
+  assert.deepEqual(due(events, 1.5, 2, true).map(e => [e.start, e.duration]), [[1.5, 2.5], [1.5, 0.5]], "al retomar, lo que quede de lo que ya sonaba");
+});
+
+// Un AudioContext de mentira con el reloj en la mano: apunta cuándo se toca cada nota.
+function fakeAudio() {
+  const played = [];
+  const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} });
+  const node = extra => ({ gain: param(), frequency: param(), connect: next => next, ...extra });
+  const ctx = {
+    currentTime: 0, state: "running", destination: node(), played,
+    createGain: () => node(), createDynamicsCompressor: () => node(),
+    createOscillator: () => { const o = node({ start(t) { if (o.type === "triangle") played.push([Math.round(o.frequency.value), +(t).toFixed(2)]); }, stop() {} }); return o; },
+  };
+  return ctx;
+}
+
+test("sonido: tocar, pausar, seguir, cambiar el tempo y parar", async () => {
+  const ctx = fakeAudio(), states = [];
+  const player = createPlayer({ newContext: () => ctx, onChange: s => states.push(s), every: 1 });
+  const go = async t => { ctx.currentTime = t; await new Promise(r => setTimeout(r, 8)); };
+  player.load({ length: 4, events: [57, 69, 81].map((midi, i) => ({ who: "melody", group: "melody", midi, start: i, duration: 1 + (i === 2) })) });
+  player.setTempo(60);
+  await player.play();
+  await go(0.95);
+  assert.deepEqual(ctx.played, [[220, 0.06], [440, 1.06]]);
+  await go(1.56);
+  player.pause();
+  assert.equal(player.state, "paused");
+  assert.ok(Math.abs(player.position() - 1.5) < 0.01);
+  await go(5);
+  assert.equal(ctx.played.length, 2, "en pausa no suena nada");
+  await player.play();
+  assert.deepEqual(ctx.played.at(-1), [440, 5.06], "retoma la nota que estaba sonando");
+  player.setTempo(120); // lo que falta, el doble de rápido
+  await go(5.3);
+  assert.deepEqual(ctx.played.at(-1)[0], 880);
+  assert.ok(ctx.played.at(-1)[1] < 5.45);
+  await go(8);
+  assert.deepEqual([player.state, player.position()], ["stopped", 0]);
+  assert.deepEqual(states, ["playing", "paused", "playing", "stopped"]);
+  player.seek(2);
+  assert.equal(player.position(), 2);
+  await player.play();
+  assert.equal(ctx.played.at(-1)[0], 880);
+  player.stop();
+});
+
+test("sonido: una voz sola", async () => {
+  const ctx = fakeAudio(), player = createPlayer({ newContext: () => ctx, every: 1 });
+  player.load({ length: 1, events: [{ who: "melody", group: "melody", midi: 69, start: 0, duration: 1 }, { who: 1, group: "inner", midi: 57, start: 0, duration: 1 }] });
+  player.only(1);
+  await player.play();
+  assert.deepEqual(ctx.played.map(x => x[0]), [220]);
+  player.stop();
+  assert.equal(player.solo, null, "parar devuelve todas");
+});
+
+// ── Los modos ───────────────────────────────────────────────────────────────
+
+test("modos: los siete, con sus acordes y lo que distingue a cada uno", () => {
+  const chords = (tonic, mode) => modeChords({ tonic, mode }).map(c => c.symbol).join(" ");
+  assert.equal(chords(0, "major"), "Cmaj7 Dm7 Em7 Fmaj7 G7 Am7 Bm7b5");
+  // Todos los modos relativos tienen los mismos acordes, empezando en otro.
+  for (const [mode, tonic] of [["dorian", 2], ["phrygian", 4], ["lydian", 5], ["mixolydian", 7], ["minor", 9], ["locrian", 11]]) {
+    assert.deepEqual(chords(tonic, mode).split(" ").sort(), chords(0, "major").split(" ").sort(), mode);
+  }
+  assert.deepEqual(modeChords({ tonic: 2, mode: "dorian" }).map(c => c.degree), ["i", "ii", "bIII", "IV", "v", "vi°", "bVII"]);
+  assert.equal(MODES.length, 7);
+  MODES.forEach((m, i) => assert.ok(m.steps.includes(m.mark) && (!i || m.steps.filter(x => !MODES[i - 1].steps.includes(x)).length === 1), m.id));
+});
+
+test("modos: desde D mayor, de dónde sale cada préstamo", () => {
+  const from = symbol => lendersOf(structureOf(symbol).chromas, D_MAJOR);
+  assert.equal(from("Cmaj7")[0], "mixolydian");
+  assert.equal(from("Am7")[0], "mixolydian");
+  assert.equal(from("G7")[0], "dorian");
+  assert.equal(from("Bbmaj7")[0], "minor");
+  assert.equal(from("Ebmaj7")[0], "phrygian");
+  assert.equal(from("C#m7")[0], "lydian");
+  assert.deepEqual(from("Ab"), ["locrian"]);
+  assert.deepEqual(from("Ebm"), [], "y este no es de ninguno");
+  assert.deepEqual(lendersOf(structureOf("Bbmaj7").chromas, { ...D_MAJOR, lenders: ["dorian"] }), [], "solo de los que se dejan");
+});
+
+test("modos: del modo, prestado, cromático o de función ambigua", () => {
+  const nature = (symbol, key = D_MAJOR) => natureOf(structureOf(symbol), key);
+  assert.equal(nature("Em7").origin, "diatonic");
+  assert.equal(nature("Gm7").origin, "borrowed");
+  assert.equal(nature("Ebm").origin, "chromatic");
+  assert.match(nature("Dsus4").ambiguous, /tercera/);
+  assert.match(nature("C#dim7").ambiguous, /simétrico/);
+  assert.match(nature("C7").ambiguous, /dominante y como prestado/);
+  assert.equal(natureText(structureOf("G7"), D_MAJOR), "prestado de D dórico · función ambigua: vale como dominante y como prestado".replace("D dórico", natureOf(structureOf("G7"), D_MAJOR).from.map(m => `D ${MODES.find(x => x.id === m).name}`).join(" o ")));
+  // Lo mismo desde otro modo es de casa.
+  assert.equal(nature("G7", { tonic: 2, mode: "dorian" }).origin, "diatonic");
+});
+
+test("modos: el centro con modo manda, y con el centro solo se busca el que mejor va", () => {
+  const key = (text, tonic, mode = null) => { const k = keyOf({ ...pieceOf(text), key: tonic && { tonic, mode } }); return [k.tonic, k.mode]; };
+  assert.deepEqual(key("D4 E4 F4 G4 A4 B4 C5 D5", "D"), [2, "dorian"]);
+  assert.deepEqual(key("D4 E4 F#4 G#4 A4 D5", "D"), [2, "lydian"]);
+  assert.deepEqual(key("D4 F#4 A4 D5", "D"), [2, "major"], "si no se distingue, el más corriente");
+  assert.deepEqual(key("D4 F#4", "D", "phrygian"), [2, "phrygian"]);
+  assert.equal(key("D4 E4 F4 G4 A4 B4 C5", null)[1] in { major: 1, minor: 1 }, true, "sin centro no se adivina un modo");
+});
+
+test("modos: el motor propone en el modo pedido y toma prestado de donde se le deja", () => {
+  const f = fragmentsOf(lineOf("D4 A4"), { everyNote: true });
+  const DORIAN = { tonic: 2, mode: "dorian" };
+  for (const c of proposeFor(f[0], DORIAN, DEFAULTS, STANDARD)) assert.equal(originOf(c.structure, DORIAN), "diatonic", c.structure.symbol);
+  const lent = lenders => optionsAt(f[0], { ...D_MAJOR, lenders }, approach("free"), ["borrowed"]).filter(x => x.origin === "borrowed");
+  assert.ok(lent(["phrygian"]).length && lent(["phrygian"]).every(x => lendersOf(x.s.chromas, { ...D_MAJOR, lenders: ["phrygian"] }).length));
+  assert.deepEqual(lent([]), []);
+  const v = voiceChord("Bbmaj7", f[0], DEFAULTS, STANDARD);
+  assert.ok(playable(v.frets) && v.symbol === "Bbmaj7");
+});
+
+test("modos: lo guardado de qué modos prestan se lee con cuidado", () => {
+  const read = lenders => parseHarmony(JSON.stringify({ opt: { lenders } })).opt.lenders;
+  assert.deepEqual([read(["dorian", "jazz"]), read([]), read("todo")], [["dorian"], [], null]);
+});
+
+test("sonido: volver a cargar lo mismo no corta, y parar mientras despierta gana", async () => {
+  const ctx = fakeAudio(), player = createPlayer({ newContext: () => ctx, every: 1 });
+  const score = () => ({ length: 2, events: [{ who: "melody", group: "melody", midi: 69, start: 0, duration: 2 }] });
+  player.load(score());
+  await player.play();
+  player.load(score());
+  player.setTempo(90);
+  assert.equal(ctx.played.length, 1);
+  player.stop();
+  let wake;
+  Object.assign(ctx, { state: "suspended", resume: () => new Promise(r => { wake = r; }) });
+  const first = player.play(), second = player.play();
+  player.stop();
+  wake();
+  await Promise.all([first, second]);
+  assert.deepEqual([player.state, ctx.played.length], ["stopped", 1]);
 });

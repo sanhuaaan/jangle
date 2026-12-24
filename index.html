@@ -476,7 +476,7 @@
     #harmony-paths { list-style: none; padding: 0; margin: 0; }
     #harmony-paths > li { padding: 0.6rem 0; border-bottom: var(--line) solid var(--separator); }
     /* Voces: el recorrido dibujado, los planes y las maneras de conducir. */
-    #harmony {
+    #melody {
       --v0: #9db0ea; --v1: #6fc79c; --v2: #e0b060; --v3: #d18fd6; --v4: #7cc8d8; --v5: #c9c96b;
     }
     #voices-map { overflow-x: auto; overscroll-behavior-x: contain; margin: 0.6rem 0 0; }
@@ -516,8 +516,58 @@
     #harmony .ways .head { margin: 0; font-weight: 600; }
     .voicetext p { margin: 0.1rem 0 0; font-family: ui-monospace, monospace; font-size: 0.8rem; }
     .voicetext span { display: inline-block; min-width: 9.5rem; font-family: system-ui, sans-serif; }
-    #harmony .story { margin: 0.5rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; line-height: 1.45; }
-    #harmony .story:empty { display: none; }
+    #melody .story { margin: 0.5rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; line-height: 1.45; }
+    #melody .story:empty { display: none; }
+    /* El tiempo: cuadrícula, transporte y la tabla de modos. */
+    #melody .rhythm { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; margin: 0.6rem 0 0; font-size: 0.85rem; color: var(--muted); }
+    #melody .rhythm label[hidden] { display: none; }
+    #melody .rhythm select, #melody-mode, #harmony-detail select { font-size: 0.85rem; padding: 0.2rem 0.45rem; border-radius: var(--radius); background: var(--panel); color: var(--text); border: var(--line) solid var(--border); }
+    #melody-context .pair { display: flex; gap: 0.4rem; }
+    #score { margin-top: 1.5rem; padding-top: 1rem; border-top: var(--line) solid var(--separator); }
+    #score h2 { font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent-soft); margin: 0; }
+    #score[hidden], #transport[hidden], #score-more[hidden] { display: none; }
+    #score-grid { overflow-x: auto; margin: 0.6rem 0 0; cursor: pointer; }
+    #score-grid svg { display: block; }
+    #score-grid text { font-family: system-ui, sans-serif; fill: var(--text); }
+    #score-grid .pulse { stroke: var(--separator); stroke-width: 0.75; }
+    #score-grid .bar { stroke: var(--muted); stroke-width: 1; opacity: 0.7; }
+    #score-grid .barno { fill: var(--muted); }
+    #score-grid .chordspan rect { fill: var(--panel-high); }
+    #score-grid .chordspan.none rect { fill: none; stroke: var(--border); stroke-dasharray: 2 3; }
+    #score-grid .ev rect { fill: var(--muted); }
+    #score-grid .ev text { fill: #14141a; }
+    #score-grid .ev.melody rect { fill: #e8e8f2; }
+    #score-grid .ev.v0 rect { fill: var(--v0); } #score-grid .ev.v1 rect { fill: var(--v1); } #score-grid .ev.v2 rect { fill: var(--v2); }
+    #score-grid .ev.v3 rect { fill: var(--v3); } #score-grid .ev.v4 rect { fill: var(--v4); } #score-grid .ev.v5 rect { fill: var(--v5); }
+    #score-grid .ev.assumed rect { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 3 2; }
+    #score-grid .ev.assumed text { fill: var(--text); }
+    #score-grid .ev.picked rect { stroke: var(--green); stroke-width: 2; }
+    #score-grid .odd { fill: #e0603a; }
+    #score-grid .playhead { stroke: var(--green); stroke-width: 1.5; }
+    #score-what { max-height: 16rem; overflow-y: auto; }
+    #score summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); width: fit-content; margin-top: 0.5rem; }
+    #transport { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; margin-top: 1rem; padding: 0.5rem 0.7rem; background: var(--panel); border: var(--line) solid var(--border); border-radius: var(--radius); font-size: 0.85rem; color: var(--muted); }
+    #transport button { padding: 0.25rem 0.7rem; font-size: 0.85rem; }
+    #transport #play { min-width: 6.2rem; }
+    #play-tempo { flex: none; width: 4rem; font-size: 0.85rem; padding: 0.15rem 0.4rem; }
+    #play-groups { display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; }
+    #play-groups input, #modes input { flex: none; accent-color: var(--accent); vertical-align: middle; margin: 0 0.3rem 0 0; }
+    #play-groups label:has(input:disabled) { opacity: 0.45; }
+    #play-where { min-width: 9rem; font-variant-numeric: tabular-nums; }
+    @media (max-width: 700px) {
+      #transport { gap: 0.3rem 0.5rem; padding: 0.4rem 0.5rem; font-size: 0.75rem; }
+      #transport button, #play-tempo { font-size: 0.75rem; padding: 0.2rem 0.45rem; }
+      #transport #play { min-width: 5rem; }
+      #play-where, #play-source { display: none; }
+    }
+    #modes > div { overflow-x: auto; }
+    #modes table { border-collapse: collapse; font-size: 0.8rem; margin-top: 0.4rem; }
+    #modes th { text-align: left; font-weight: normal; color: var(--muted); white-space: nowrap; padding: 0.2rem 0.8rem 0.2rem 0; }
+    #modes td { padding: 0.2rem 0.3rem; white-space: nowrap; }
+    #modes td small { color: var(--muted); margin-left: 0.25rem; }
+    #modes td .apply { margin-left: 0; }
+    #modes .lent { border-color: var(--green); color: #6fc79c; }
+    #modes .here th { color: var(--text); font-weight: 600; }
     #explore-sources { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; padding: 0.4rem 0 0; font-size: 0.85rem; color: var(--muted); }
     #explore-sources input { flex: none; accent-color: var(--accent); vertical-align: middle; margin: 0 0.3rem 0 0; }
     #explore .lead { display: flex; align-items: center; gap: 0.8rem; margin: 0.8rem 0 0; }
@@ -747,6 +797,7 @@
         <button type="button" id="melody-right" title="Moverla después">→</button>
       </span>
       <span class="group"><label for="melody-duration">dura</label> <select id="melody-duration"></select></span>
+      <span class="group"><label for="melody-rest">silencio antes</label> <select id="melody-rest"></select></span>
       <span class="group">
         <button type="button" id="melody-repeat" title="Poner otra igual detrás, para insertar en medio">Repetir</button>
         <button type="button" id="melody-remove">Quitar</button>
@@ -756,9 +807,15 @@
     <p id="melody-hint" class="why"></p>
     <div id="melody-board" class="board"></div>
     <form id="melody-form">
-      <input id="melody-text" placeholder="Ej.: D4 F#4 A4 C5" aria-label="Notas con su octava" autocomplete="off">
+      <input id="melody-text" placeholder="Ej.: D4 F#4 A4, o con ritmo: D4:n F#4:c -:c A4:b" aria-label="Notas con su octava" autocomplete="off">
       <button type="submit">Añadir</button>
     </form>
+    <p class="rhythm">
+      <label>compás <select id="melody-meter"></select></label>
+      <label title="Solo cambia las que no tienen duración">a las notas sin duración, ponerles <select id="melody-fill"></select></label>
+    </p>
+    <p class="why hint">El ritmo es opcional. Al escribir, la figura va tras dos puntos: r, b, n, c, s (redonda, blanca, negra, corchea, semicorchea),
+      con un punto si lleva puntillo. Un guion es un silencio: -:n.</p>
     <p id="melody-status" class="why" role="status"></p>
     <p class="actions">
       <button type="button" id="melody-undo">Deshacer</button>
@@ -767,22 +824,35 @@
     <details id="melody-context">
       <summary>Contexto armónico (opcional)</summary>
       <p class="why">El centro tonal orienta las armonizaciones; si no lo dices, se deduce de los acordes o de las notas. El bajo
-        se guarda, pero todavía no se tiene en cuenta.</p>
-      <label for="melody-key">Centro tonal</label>
-      <select id="melody-key"></select>
+        cuenta al conducir y al explorar si tiene ritmo, como la melodía, o tantas notas como acordes.</p>
+      <label for="melody-key">Centro tonal y modo</label>
+      <div class="pair"><select id="melody-key"></select> <select id="melody-mode" aria-label="Modo"></select></div>
       <label for="melody-chords">Acordes</label>
       <div class="field">
         <input id="melody-chords" placeholder="Ej.: D Bm G A7" autocomplete="off">
         <button type="button" id="melody-chords-use">Los de la progresión</button>
       </div>
       <label for="melody-bass">Línea de bajo, de otra voz</label>
-      <div class="field"><input id="melody-bass" placeholder="Ej.: D2 B1 G1 A1" autocomplete="off"></div>
+      <div class="field"><input id="melody-bass" placeholder="Ej.: D2:b B1:b G1:r" autocomplete="off"></div>
     </details>
+    <section id="score" hidden>
+      <h2>En el tiempo</h2>
+      <div id="score-grid"></div>
+      <p class="why hint">Arriba, los acordes; en blanco, la melodía; en color, las voces de la guitarra; en gris, el bajo externo. Subrayado en
+        naranja, lo que no es del acorde. Pulsa para ir a un punto.</p>
+      <p id="score-note" class="why"></p>
+      <details id="score-more" hidden><summary></summary><ul id="score-what" class="story"></ul></details>
+    </section>
     <section id="harmony" hidden>
       <h2>Armonizar</h2>
       <p class="why">Qué puede tocar la guitarra con esa voz. La melodía no hace falta que esté en el acorde: cada
         propuesta dice qué toca la guitarra y qué suena al juntarlas.</p>
       <p id="harmony-key" class="why"></p>
+      <details id="modes"><summary id="modes-title"></summary>
+        <p class="why">Los acordes de cada modo con el mismo centro, del más claro al más oscuro. En verde, los que el tuyo no tiene. Pulsa uno
+          para ponerlo en el fragmento abierto. La casilla dice si las propuestas pueden tomar prestado de ese modo.</p>
+        <div><table id="modes-table"></table></div>
+      </details>
       <div class="intent">
         <div id="harmony-approaches" class="choices"></div>
         <p id="harmony-why" class="why"></p>
@@ -851,6 +921,16 @@
         <ul id="voices-ways" class="ways"></ul>
       </div>
     </section>
+    <div id="transport" role="group" aria-label="Reproducción" hidden>
+      <button type="button" id="play">Reproducir</button>
+      <button type="button" id="play-stop">Detener</button>
+      <button type="button" id="play-restart">Desde el principio</button>
+      <label><input type="number" id="play-tempo" min="20" max="300" step="1"> pulsos por minuto</label>
+      <span id="play-where"></span>
+      <span id="play-groups"></span>
+      <button type="button" id="play-all" class="apply" title="Que suenen todas las voces">todo</button>
+      <span id="play-source"></span>
+    </div>
   </section>
   </main>
   <script type="module" src="./app.js"></script>

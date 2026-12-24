@@ -4,6 +4,8 @@ import { detectKey, parseProgression } from "./rules.js";
 import { generateShapes, voicingOf } from "./generate.js";
 import { readings, degreeName, COMMON } from "./identify.js";
 import { linkCost, openStrings } from "./reharm.js";
+import { splitsOf } from "./melody.js";
+import { timeline, rhythmOf, spansOf, strength } from "./time.js";
 
 // Armonizar una melodía: qué puede tocar la guitarra debajo (o encima) de una voz
 // que ya está puesta. Cuatro cosas distintas, que no se mezclan:
@@ -34,17 +36,18 @@ const isWeak = role => role === "passing" || role === "neighbor";
 
 // Qué hace cada nota respecto a sus vecinas. Sin compás no hay partes fuertes, así
 // que manda el dibujo; donde hay duraciones, una nota más larga que sus vecinas
-// no puede ser de paso. Una escala entera no es toda de paso: a la tercera se apoya.
-export function rolesOf(notes) {
-  const roles = [];
+// no puede ser de paso, y con compás, tampoco la que cae en un tiempo fuerte. Una escala entera no es toda de paso: a la tercera se apoya.
+export function rolesOf(notes, meter = null) {
+  const roles = [], times = timeline({ notes });
   notes.forEach((n, i) => {
     const prev = notes[i - 1], next = notes[i + 1];
     const a = prev ? n.midi - prev.midi : null;
     const b = next ? next.midi - n.midi : null;
     const long = n.duration !== null && [prev, next].some(x => x && x.duration !== null && x.duration < n.duration);
+    const strong = times[i].start !== null && strength(times[i].start, meter) >= 2;
     const run = isWeak(roles[i - 1]) && isWeak(roles[i - 2]);
     let role = "structural";
-    if (prev && next && !long && !run && isStep(a) && isStep(b)) {
+    if (prev && next && !long && !strong && !run && isStep(a) && isStep(b)) {
       if (Math.sign(a) === Math.sign(b)) role = "passing";
       else if (next.midi === prev.midi) role = "neighbor";
     } else if (prev && next && Math.abs(a) > 2 && isStep(b) && Math.sign(a) !== Math.sign(b)) role = "appoggiatura";
@@ -57,23 +60,39 @@ export function rolesOf(notes) {
 // Los trozos de melodía que comparten acorde. Las notas de paso y las bordaduras
 // se quedan con el acorde anterior, salvo que `everyNote` o la propia nota
 // (`change`) digan otra cosa. Cada nota pesa lo que su papel y lo que dura.
-export function fragmentsOf(line, { everyNote = false } = {}) {
-  const roles = rolesOf(line.notes);
+//
+// Una nota puede además cambiar de acorde mientras suena (`splits`): da un fragmento por
+// tramo, y en los que no la atacan va marcada (`held`). `offset` es cuánto después de empezar
+// la nota `start` empieza el fragmento.
+//
+// Con el ritmo completo, cada uno dice cuándo cae (`at`), cuánto dura (`duration`) y cuánto se
+// nota (`stress`, alrededor de 1): un roce en un acorde largo o en tiempo fuerte cuesta más.
+export function fragmentsOf(line, { everyNote = false, meter = null } = {}) {
+  const roles = rolesOf(line.notes, meter);
   const out = [];
   line.notes.forEach((note, index) => {
-    const role = roles[index];
-    const n = { ...note, index, role, weight: (isWeak(role) ? 0.35 : 1) * (note.duration ?? 1) };
-    if (!index || (note.change ?? (everyNote || !isWeak(role)))) out.push({ start: index, notes: [n] });
-    else out.at(-1).notes.push(n);
+    const role = roles[index], cuts = [0, ...splitsOf(note)];
+    cuts.forEach((offset, i) => {
+      const length = note.duration === null ? null : (cuts[i + 1] ?? note.duration) - offset;
+      const n = { ...note, index, role, held: offset > 0, weight: (isWeak(role) ? 0.35 : 1) * (length ?? 1) };
+      if (!index || offset || (note.change ?? (everyNote || !isWeak(role)))) out.push({ start: index, offset, notes: [n] });
+      else out.at(-1).notes.push(n);
+    });
   });
+  const spans = out.length && rhythmOf(line) === "all" ? spansOf(out, line) : null;
+  const mean = spans && spans.reduce((sum, x) => sum + x.duration, 0) / spans.length;
+  const stressOf = ({ start, duration }) =>
+    Math.min(1.5, Math.max(0.6, Math.sqrt(duration / mean) * (meter ? 0.9 + 0.1 * strength(start, meter) : 1)));
   const times = new Map();
-  return out.map(f => {
-    const midis = f.notes.map(n => n.midi).join(".");
+  return out.map((f, k) => {
+    const midis = f.notes.map(n => (n.held ? "~" : "") + n.midi).join(".");
     times.set(midis, (times.get(midis) ?? 0) + 1);
     const total = f.notes.reduce((s, n) => s + n.weight, 0);
     const notes = f.notes.map(n => ({ ...n, weight: n.weight / total }));
     return {
       start: f.start,
+      offset: f.offset,
+      ...(spans && { at: spans[k].start, duration: spans[k].duration, stress: stressOf(spans[k]) }),
       notes,
       // La que manda en el nombre conjunto: la de más peso.
       main: notes.reduce((a, b) => (b.weight > a.weight ? b : a)),
@@ -83,7 +102,41 @@ export function fragmentsOf(line, { everyNote = false } = {}) {
   });
 }
 
-const SCALES = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10] };
+// Los siete modos, del más claro al más oscuro: cada uno baja una nota del anterior, y
+// `mark` es la que lo distingue. "major" y "minor" son el jónico y el eólico.
+export const MODES = [
+  { id: "lydian", name: "lidio", steps: [0, 2, 4, 6, 7, 9, 11], mark: 6 },
+  { id: "major", name: "mayor", steps: [0, 2, 4, 5, 7, 9, 11], mark: 11, also: "jónico" },
+  { id: "mixolydian", name: "mixolidio", steps: [0, 2, 4, 5, 7, 9, 10], mark: 10 },
+  { id: "dorian", name: "dórico", steps: [0, 2, 3, 5, 7, 9, 10], mark: 9 },
+  { id: "minor", name: "menor", steps: [0, 2, 3, 5, 7, 8, 10], mark: 8, also: "eólico" },
+  { id: "phrygian", name: "frigio", steps: [0, 1, 3, 5, 7, 8, 10], mark: 1 },
+  { id: "locrian", name: "locrio", steps: [0, 1, 3, 5, 6, 8, 10], mark: 6 },
+];
+const SCALES = Object.fromEntries(MODES.map(m => [m.id, m.steps]));
+export const keyName = key => `${noteName(key.tonic)} ${MODES.find(m => m.id === key.mode).name}`;
+const farness = (a, b) => Math.abs(MODES.findIndex(m => m.id === a) - MODES.findIndex(m => m.id === b));
+
+// De qué modos del mismo centro se puede tomar prestado, del más cercano al más lejano.
+// `key.lenders` los limita; sin él, todos.
+const lenders = key => MODES.map(m => m.id)
+  .filter(id => id !== key.mode && (!key.lenders || key.lenders.includes(id)))
+  .sort((a, b) => farness(a, key.mode) - farness(b, key.mode));
+// Los que contienen todas esas notas: de ahí puede venir un acorde.
+export const lendersOf = (chromas, key) => lenders(key).filter(id => chromas.every(c => SCALES[id].includes((c - key.tonic + 12) % 12)));
+
+// Los acordes de cada grado de un modo, por terceras, con su cifrado romano.
+const NUMERALS = ["I", "bII", "II", "bIII", "III", "IV", "bV", "V", "bVI", "VI", "bVII", "VII"];
+const SEVENTHS = { "4.7.11": "maj7", "4.7.10": "7", "3.7.10": "m7", "3.6.10": "m7b5" };
+export function modeChords(key) {
+  const steps = SCALES[key.mode];
+  return steps.map((step, i) => {
+    const suffix = SEVENTHS[[2, 4, 6].map(j => (steps[(i + j) % 7] - step + 12) % 12).join(".")];
+    const minor = suffix.startsWith("m") && suffix !== "maj7";
+    const numeral = step === 6 && key.mode === "lydian" ? "#IV" : NUMERALS[step];
+    return { symbol: noteName(key.tonic + step) + suffix, degree: (minor ? numeral.replace(/[IV]+/, x => x.toLowerCase()) : numeral) + (suffix === "m7b5" ? "°" : "") };
+  });
+}
 
 // Desde qué centro se lee. Si no se ha dicho, se saca de los acordes del contexto
 // o de las notas, y `source` lo cuenta para que la pantalla no lo dé por cierto.
@@ -98,9 +151,11 @@ export function keyOf(piece) {
   let best = null;
   for (let tonic = 0; tonic < 12; tonic++) {
     if (given != null && tonic !== given) continue;
-    for (const mode of ["major", "minor"]) {
+    // Con el centro dicho se puede afinar el modo. Sin él, las mismas notas son de siete a la
+    // vez: se queda en mayor o menor, que es lo que menos supone. Los empates, para el primero.
+    for (const mode of given == null ? ["major", "minor"] : ["major", "minor", "mixolydian", "dorian", "lydian", "phrygian", "locrian"]) {
       const step = n => (n.midi - tonic + 120) % 12;
-      const triad = [0, 7, mode === "major" ? 4 : 3];
+      const triad = [0, SCALES[mode][2], SCALES[mode][4]];
       const score = notes.reduce((s, n) => s + (SCALES[mode].includes(step(n)) ? 1 : 0) + (triad.includes(step(n)) ? 0.2 : 0), 0)
         + (step(notes.at(-1)) === 0 ? 0.7 : 0) + (step(notes[0]) === 0 ? 0.5 : 0);
       if (!best || score > best.score) best = { tonic, mode, score };
@@ -110,12 +165,13 @@ export function keyOf(piece) {
 }
 
 // Cuánto se sale una nota del centro: 0 si es de la escala, poco la sensible del
-// menor, medio si viene prestada del otro modo, y entero si es cromática.
+// menor, medio si la tiene un modo cercano, algo más si uno lejano, y entero si es cromática.
 function outsideness(chroma, key) {
   const step = (chroma - key.tonic + 12) % 12;
   if (SCALES[key.mode].includes(step)) return 0;
   if (key.mode === "minor" && step === 11) return 0.25;
-  return SCALES[key.mode === "major" ? "minor" : "major"].includes(step) ? 0.5 : 1;
+  const from = lenders(key).find(id => SCALES[id].includes(step));
+  return !from ? 1 : [0, 0.5, 0.5, 0.5, 0.75][farness(from, key.mode)] ?? 1;
 }
 
 // ── Estructuras ─────────────────────────────────────────────────────────────
@@ -215,7 +271,7 @@ export const APPROACHES = [
   { id: "open", name: "Abierta", why: "Pocas certezas: acordes a medias, notas comunes y cuerdas al aire que se quedan sonando.", w: { freedom: 0.2, tension: 0.4, ring: 1 } },
   { id: "free", name: "Libre", why: "Acordes prestados del otro modo y cromatismos: la misma melodía vista desde otra habitación.", w: { freedom: 1, tension: 0.5, ring: 0.45 } },
 ];
-export const DEFAULTS = { ...APPROACHES[0].w, density: 4, register: "any", everyNote: false };
+export const DEFAULTS = { ...APPROACHES[0].w, density: 4, register: "any", everyNote: false, lenders: null };
 
 // Lo que cuesta la estructura en este centro, antes de saber dónde se toca. Con
 // libertad alta el signo se da la vuelta, pero solo para la primera nota de fuera
@@ -234,7 +290,7 @@ function structureCost(s, fragment, key, opt) {
 // Hasta dónde se deja uno ir desde el tono. Cada procedencia abierta mete sus acordes
 // en la búsqueda y los abarata; cerrada, los encarece. Ninguna prohíbe nada.
 export const SOURCES = {
-  borrowed: "prestados del otro modo",
+  borrowed: "prestados de otros modos",
   secondary: "dominantes secundarios",
   tritone: "sustitutos de tritono",
   passing: "disminuidos de paso",
@@ -254,7 +310,28 @@ export function originOf(s, key) {
   if (isIn(s, key, 0.25)) return "diatonic";
   if (isDominant(s)) return "dominant";
   if (isDiminished(s)) return "passing";
-  return isIn(s, { ...key, mode: key.mode === "major" ? "minor" : "major" }, 0.25) ? "borrowed" : "chromatic";
+  return lendersOf(s.chromas, key).length ? "borrowed" : "chromatic";
+}
+
+// Lo mismo para contarlo: de dónde puede venir y si su función se queda en el aire. Un
+// acorde puede tener varias explicaciones a la vez, y entonces se dan todas.
+export function natureOf(s, key) {
+  const origin = originOf(s, key), from = origin === "diatonic" ? [] : lendersOf(s.chromas, key);
+  const ambiguous = !s.third ? "sin tercera"
+    : has(s, 3, 6, 9) || has(s, 4, 8) ? "simétrico, vale desde varias fundamentales"
+    : origin === "dominant" && from.length ? "vale como dominante y como prestado" : null;
+  return { origin, from, ambiguous };
+}
+export function natureText(s, key) {
+  const { origin, from, ambiguous } = natureOf(s, key);
+  const lent = from.map(mode => keyName({ ...key, mode }));
+  const parts = [
+    origin === "diatonic" ? `de ${keyName(key)}`
+      : lent.length ? `prestado de ${lent.length > 1 ? `${lent.slice(0, -1).join(", ")} o ${lent.at(-1)}` : lent[0]}`
+      : origin === "dominant" ? "dominante de fuera del tono" : "cromático",
+    ambiguous && `función ambigua: ${ambiguous}`,
+  ];
+  return parts.filter(Boolean).join(" · ");
 }
 
 // Y qué es para el que viene detrás, que es cuando un dominante lo es de alguien. Por
@@ -286,7 +363,9 @@ export function optionsAt(fragment, key, opt, sources) {
   };
   const all = ALL.map(s => {
     const origin = originOf(s, key);
-    const base = structureCost(s, fragment, key, opt) + (open[origin] ? 0 : 3)
+    // Un dominante que además es de otro modo entra por cualquiera de las dos puertas.
+    const lent = open.borrowed && origin === "dominant" && lendersOf(s.chromas, key).length > 0;
+    const base = structureCost(s, fragment, key, opt) + (open[origin] || lent ? 0 : 3)
       - (sources.includes("ambiguous") && !s.third ? 1.2 : 0);
     return { s, base, origin, guess: base + 0.4 * rubCost(opt) * expectedRubs(s, fragment) };
   }).sort((a, b) => a.guess - b.guess);
@@ -315,7 +394,7 @@ export function voicingCost(v, s, fragment, opt) {
     let c = 0;
     for (const m of v.midis) {
       const kind = hear(m - n.midi);
-      if (kind === "rub") c += rubCost(opt);
+      if (kind === "rub") c += rubCost(opt) * (fragment.stress ?? 1);
       else if (kind === "color") c += 0.3 - 0.6 * opt.tension;
       else if (kind === "double") c += m === n.midi ? 0.7 : 0.35;
       if (m > n.midi) c += 0.15; // la guitarra asoma por encima de la voz
@@ -383,6 +462,13 @@ export function candidates(fragment, key, opt, tuning, { prev = null, next = nul
     })
     .filter(c => c.voicings.length)
     .sort((a, b) => a.cost - b.cost);
+}
+
+// La mejor manera de tocar un acorde concreto debajo de un fragmento, o null si no hay.
+export function voiceChord(symbol, fragment, opt, tuning, { prev = null, next = null } = {}) {
+  const s = structureOf(symbol);
+  const price = v => voicingCost(v, s, fragment, opt) + (prev ? linkCost(prev, v, NEIGHBOR) : 0) + (next ? linkCost(v, next, NEIGHBOR) : 0);
+  return shapesFor(symbol, tuning).map(v => ({ v, cost: price(v) })).reduce((a, b) => (!a || b.cost < a.cost ? b : a), null)?.v ?? null;
 }
 
 // Cuánto se parecen dos propuestas al oído: las mismas notas son la misma idea
@@ -473,7 +559,8 @@ export function describe(symbol, frets, fragment, tuning) {
 // Va aparte de la pieza: la melodía es lo dado y esto, una lectura suya. Cada
 // elección es { symbol, under, frets, tuning, seats, locked } por fragmento: `symbol` null si es
 // a mano, y entonces `under` es el acorde del que salió, si se sabe; `seats`, qué cuerda lleva cada voz (voices.js), o null para que se deduzca;
-// `locked`, las cuerdas que no se tocan al conducir. `base` es la propuesta de la que
+// `locked`, las cuerdas que no se tocan al conducir; `shift`, cuántas negras llega tarde (o
+// antes, en negativo) cada voz, o null (score.js). `base` es la propuesta de la que
 // salió cada una, para poder comparar y volver; `lead`, lo pedido a las voces.
 
 export const KEY = "jangle.harmony";
@@ -488,6 +575,7 @@ const validChoices = choices => Object.fromEntries(Object.entries(choices ?? {})
     under: typeof c.under === "string" && Chord.get(c.under).tonic ? c.under : null,
     seats: Array.isArray(c.seats) && c.seats.length <= 6 && ints(c.seats.filter(x => x !== null), null, 0, 5) ? c.seats : null,
     locked: ints(c.locked, null, 0, 5) ? c.locked : [],
+    shift: Array.isArray(c.shift) && c.shift.length <= 6 && c.shift.every(x => Number.isFinite(x) && Math.abs(x) <= 8) ? c.shift : null,
   }]));
 
 export function parseHarmony(raw) {
@@ -500,6 +588,7 @@ export function parseHarmony(raw) {
       density: within(opt.density, 3, 6, DEFAULTS.density),
       register: REGISTERS.some(r => r.id === opt.register) ? opt.register : DEFAULTS.register,
       everyNote: opt.everyNote === true,
+      lenders: Array.isArray(opt.lenders) ? MODES.map(m => m.id).filter(id => opt.lenders.includes(id)) : null,
     },
     choices: validChoices(choices),
     base: validChoices(base),

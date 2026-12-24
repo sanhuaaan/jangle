@@ -2,7 +2,7 @@ import { noteName } from "./notes.js";
 import { pitchName } from "./melody.js";
 import { degreeName } from "./identify.js";
 import { voicingOf } from "./generate.js";
-import { SOURCES, optionsAt, describe, measure, hear, originOf, relationOf } from "./harmonize.js";
+import { SOURCES, optionsAt, describe, measure, hear, originOf, relationOf, lendersOf, keyName } from "./harmonize.js";
 import { WEIGHTS, defaultWeights, readWeights, makePlan, conduct, linesOf, cellRoles, underOf, against, motion, report, voiceName } from "./voices.js";
 
 // Contrapunto: buscar a la vez los acordes y las líneas, y contar lo que ha salido.
@@ -170,8 +170,6 @@ export function* explore({ fragments, key, opt, tuning, bass = null, steps = nul
 
 // ── Contarlo ────────────────────────────────────────────────────────────────
 
-const mode = key => `${noteName(key.tonic)} ${key.mode === "major" ? "mayor" : "menor"}`;
-const other = key => ({ ...key, mode: key.mode === "major" ? "minor" : "major" });
 const interval = semitones => (semitones % 12 ? degreeName("C", noteName(semitones)) : semitones ? "octava" : "unísono");
 const list = items => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} y ${items.at(-1)}`);
 
@@ -280,11 +278,11 @@ export function storyOf(steps, { fragments, key, tuning }) {
     else if (relation === "tritone" && sounds(k, 0, 4, 10)) say("tritone", 8, k, k + 1, [], `${s.symbol} hace de ${noteName(s.root + 6)}7: tienen el mismo tritono, y cae medio tono hasta ${next.symbol}.`);
     else if (relation === "passing" && sounds(k, 0, 3, 6)) say("passing", 8, k, k + 1, [], `${s.symbol} es de paso: su fundamental queda a un semitono de la de ${next.symbol}.`);
     else if (origin !== "diatonic") {
-      const parallel = other(key);
       const out = [...voicingOf(null, steps[k].frets, tuning).pcs].filter(c => s.chromas.includes(c) && originOf({ root: c, chromas: [c] }, key) !== "diatonic");
       if (!out.length) return;
-      const lent = out.every(c => originOf({ root: c, chromas: [c] }, parallel) === "diatonic");
-      say(lent ? "borrowed" : "chromaticChord", 6, k, k, [], `${s.symbol} trae ${list(out.map(noteName))}, ${lent ? `de ${mode(parallel)}` : `fuera de ${mode(key)}`}.`);
+      // Prestado si todo lo que suena de él cabe en otro modo del mismo centro. Los dos más cercanos.
+      const from = lendersOf([...voicingOf(null, steps[k].frets, tuning).pcs].filter(c => s.chromas.includes(c)), key).slice(0, 2);
+      say(from.length ? "borrowed" : "chromaticChord", 6, k, k, [], `${s.symbol} trae ${list(out.map(noteName))}, ${from.length ? `como en ${from.map(mode => keyName({ ...key, mode })).join(" o ")}` : `fuera de ${keyName(key)} y de sus modos paralelos`}.`);
     }
   });
   const real = steps.map(s => measure(voicingOf(null, s.frets, tuning)));

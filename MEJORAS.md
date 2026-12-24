@@ -459,3 +459,16 @@ solo se prueban en los 26 mejores pasos de cada camino, y se guardan 18 caminos.
 fragmento en dos ataques es lo que haría creíbles los retardos, y el siguiente paso natural junto con **poder oírlo**. Los pesos están
 puestos a criterio mirando tres melodías, sin haberlos escuchado; los movimientos se miden con la nota principal de cada fragmento; el pedal en el bajo solo busca el centro o la
 quinta al aire; y los modos siguen siendo mayor y menor, así que el intercambio modal es solo entre esos dos.
+
+### Fase 4.1, tiempo, sonido y modos — hecha (2026-12-24)
+
+`time.js` (figuras, compás, posiciones), `score.js` (la partitura común, lo que pasa en el tiempo, la cuadrícula) y `sound.js` (Web Audio). Los siete modos, en
+`harmonize.js`. Resuelve lo que las fases 1 a 4 dejaron abierto sobre silencios, acordes a mitad de nota, retardos dentro de un acorde, bajo con ritmo propio, sonido y modos.
+
+Con solo el modo contrario como préstamo, las propuestas y recorridos sin ritmo salen idénticos a los de la fase 4 (24 de 24 casos). Con los siete, que
+es lo que viene puesto, cambian en 4 de 24.
+
+**Lo que queda abierto:** los pesos siguen puestos a criterio, pero ahora se pueden escuchar, y ajustarlos es lo siguiente; la búsqueda no propone
+desfases ni dónde partir una nota larga, eso se hace a mano; la conducción mide cada voz contra la nota principal del fragmento; un solo compás por pieza, sin tresillos ni anacrusa;
+los acordes se tocan de una vez, sin arpegio ni rasgueo; el timbre es de sintetizador; no hay exportación MIDI; y los nombres de nota siguen saliendo
+de `NOTES` (`Abm7b5` en La mayor, donde debería ser `G#m7b5`).

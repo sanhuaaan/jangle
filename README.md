@@ -280,7 +280,7 @@ El mástil sigue la afinación del identificador. Lo que manda es la altura: una
 dónde sale a trazos en su traste más bajo, una colocada en otra afinación pierde el sitio hasta que vuelvas a
 ella, y una que no cabe en la guitarra se queda solo en la secuencia.
 
-El modelo está en `melody.js`. Una pieza guarda lo que viene dado de fuera, `{ melody, bass, key, chords }`:
+El modelo está en `melody.js`. Una pieza guarda lo que viene dado de fuera, `{ melody, bass, key, chords, meter, tempo }`:
 melodía y bajo son **dos voces externas** del mismo tipo, y tonalidad y acordes son contexto opcional. Las voces
 de guitarra que se construyan entre las dos no van dentro: son una lectura de la pieza, y hay muchas
 posibles. Nada supone que la melodía esté en los acordes.
@@ -342,11 +342,40 @@ se le dicen las soluciones anteriores para que no las repita, y la que aun así 
 
 Las voces pueden además ir en paralelo, acercarse, alejarse, **retardar** (quedarse en una nota del acorde anterior y caer después) y
 **anticipar** (tocar ya una del siguiente). Para eso cada paso recuerda el acorde del que salió (`under`), aunque una voz lo haya
-alterado. Las notas ajenas llevan un ◆ en el dibujo. Un retardo dura aquí un acorde entero: se lee en la secuencia de cambios, no en el compás.
+alterado. Las notas ajenas llevan un ◆ en el dibujo. Estos retardos duran un acorde entero, porque se leen en la secuencia de
+cambios; para los que caen a mitad de acorde, ver *El tiempo*.
 
 **Las frases salen de las notas**, no de lo que se pidió: `storyOf` mira el resultado, y por eso cambian al retocar. La tabla compara lo que
 se oye y lo que hace la mano en columnas separadas, sin sumar. Lo elegido pasa a *Las voces*, donde una línea entera se puede mover, darle la vuelta o
 conducir ella sola.
+
+### El tiempo
+
+El ritmo es opcional. Se elige en el editor de cada nota o se escribe: `D4:n F#4:c -:c A4:b` (`r`, `b`, `n`, `c`, `s`: de redonda
+a semicorchea; un punto es puntillo; un guion, un silencio). Todo se cuenta en negras (`time.js`). Se guardan las duraciones y
+los silencios, y **dónde empieza cada nota se deduce**: así reordenar no descuadra nada. Lo que no se ha dicho no se inventa: sin ritmo se puede
+oír, a una negra por nota, pero sale a trazos, se avisa, no se guarda y no se analiza.
+
+Un acorde dura hasta que llega el siguiente, y no va atado a las notas: varias pueden compartirlo, y **una nota larga puede atravesar varios**
+(*cambiar mientras suena*). Con ritmo, el motor da más peso a los roces en acordes largos o en tiempo fuerte, no toma por nota de paso
+la que cae en uno, y alinea el bajo externo por tiempo y no por número de notas.
+
+`score.js` pone melodía, bajo y voces en una sola partitura, de la que salen el dibujo, el sonido y el análisis. Una voz que no se mueve al cambiar el acorde es
+una nota larga y no dos. Cada voz puede llegar **tarde o antes** a su acorde, que es como se hace un retardo o una anticipación de verdad; si la mano
+no puede, se avisa. *Qué pasa en el tiempo* nombra retardos, suspensiones, anticipaciones, apoyaturas, notas de paso, bordaduras y las notas
+que cambian de papel sin moverse. Describe; no corrige ni descarta.
+
+**Suena** con el sintetizador del navegador (`sound.js`, Web Audio, sin dependencias): melodía, bajo externo, voces interiores y voces de fuera, que se
+callan por separado; o una voz sola. Cada recorrido y cada solución tiene su *escuchar*, sin tener que elegirla.
+
+### Los modos
+
+Están los siete, y se eligen con el centro tonal. La tabla pone los acordes de todos **desde el mismo centro**, del más claro (lidio) al más
+oscuro (locrio); en verde, los que el modo elegido no tiene. Pulsar uno lo pone en el fragmento abierto, y la casilla de cada modo dice si las propuestas pueden
+tomar prestado de él.
+
+Cada acorde dice de dónde viene: del modo, prestado (y de cuáles: casi nunca es de uno solo), dominante de fuera, cromático si no cabe en
+ninguno, y si su función es ambigua: sin tercera, simétrico, o válido como dominante y como prestado. Lo lejano cuesta más que lo cercano.
 
 ## Mapa de voces: qué se queda y qué se mueve
 

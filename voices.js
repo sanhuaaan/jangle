@@ -6,6 +6,7 @@ import { voicingOf, playable } from "./generate.js";
 import { shapesFor, structureOf, voicingCost, measure, hear, progressCost } from "./harmonize.js";
 import { degreeName } from "./identify.js";
 import { pitchName } from "./melody.js";
+import { timeline, rhythmOf } from "./time.js";
 
 // Conducción de voces: cada nota de un voicing como parte de una línea que sigue.
 //
@@ -146,13 +147,13 @@ export const MOTIONS = { still: "quietas las dos", oblique: "oblicuo", contrary:
 // respecto a ella, cómo se mueven y si una tensión se resuelve por grado conjunto.
 export function against(line, melody) {
   return line.map((c, k) => {
-    if (!c) return null;
+    if (!c || melody[k] === null) return null;
     const kind = hear(c.midi - melody[k]);
-    const next = line[k + 1];
+    const next = melody[k + 1] == null ? null : line[k + 1];
     return {
       kind,
       degree: c.midi === melody[k] ? "unísono" : c.midi % 12 === melody[k] % 12 ? "la misma nota" : degreeName(noteName(melody[k]), c.note),
-      motion: k && c.delta !== null && !c.gap ? motion(c.delta, melody[k] - melody[k - 1]) : null,
+      motion: k && c.delta !== null && !c.gap && melody[k - 1] !== null ? motion(c.delta, melody[k] - melody[k - 1]) : null,
       resolves: ["rub", "color"].includes(kind) && !!next && !next.gap && Math.abs(next.delta) <= 2
         && ["consonant", "double"].includes(hear(next.midi - melody[k + 1])),
     };
@@ -370,11 +371,17 @@ const WIDE = { beam: 18, shapes: 7, tried: 26 };
 // Volver enseguida al mismo acorde se paga; repetir el que suena, más.
 const RECENT = 3, RETURN = 1.3, REPEAT = 2;
 
-// Qué nota del bajo externo suena con cada fragmento: una por fragmento, o una por nota
+// Qué nota del bajo externo suena con cada fragmento. Con ritmo en los dos, la que está
+// sonando cuando llega el acorde, o null si ahí calla. Sin él, una por fragmento o una por nota
 // de la melodía. Con otro número no se sabe cómo cuadran, y es mejor no inventarlo.
 export function bassFor(piece, fragments) {
   const notes = piece.bass?.notes ?? [];
   if (!notes.length) return null;
+  if (fragments[0]?.at !== undefined && rhythmOf(piece.bass) === "all") {
+    const times = timeline(piece.bass);
+    const midis = fragments.map(f => times.find(n => n.start <= f.at + 1e-6 && n.start + n.duration > f.at + 1e-6)?.midi ?? null);
+    return midis.some(m => m !== null) ? midis : null;
+  }
   if (notes.length === fragments.length) return notes.map(n => n.midi);
   return notes.length === piece.melody.notes.length ? fragments.map(f => notes[f.main.index].midi) : null;
 }
@@ -430,7 +437,7 @@ export function conduct({
     const pool = (step.options ?? [{ s: structureOf(step.symbol), base: 0 }]).flatMap(({ s, base }) => {
       const price = v => {
         let cost = 0.6 * (base + w.melody * voicingCost(v, s, fragments[k], { ...opt, density: n }));
-        if (bass) for (const m of v.midis) cost += w.bass * ((hear(m - bass[k]) === "rub" ? 1.5 : 0) + (m < bass[k] ? 0.6 : 0));
+        if (bass && bass[k] !== null) for (const m of v.midis) cost += w.bass * ((hear(m - bass[k]) === "rub" ? 1.5 : 0) + (m < bass[k] ? 0.6 : 0));
         if (sources.includes("quartal")) cost -= 0.9 * v.fourths;
         if (used.length) { const color = colorOf(v); cost += 1.5 * used.filter(x => x === color).length; }
         return cost;
@@ -558,7 +565,7 @@ export function conduct({
     cost: beam[0].cost,
     steps: chain.map(({ x, seats }, k) => ({
       symbol: x.v.altered ? null : x.v.symbol, under: x.s.symbol, frets: x.v.frets, seats, position: x.v.position, altered: !!x.v.altered,
-      locked: steps[k].locked ?? [],
+      locked: steps[k].locked ?? [], ...(steps[k].shift && { shift: steps[k].shift }),
     })),
   };
 }
@@ -680,7 +687,17 @@ export function conductVoice(v, args) {
 // falta cuando el reparto propuesto no es el que oyes: no cambia ni una nota.
 export function swapVoices(steps, k, a, b, tuning) {
   const { seats } = seatsOf(steps, tuning);
-  return steps.map((s, i) => ({ ...s, seats: i < k ? seats[i] : seats[i].with(a, seats[i][b]).with(b, seats[i][a]) }));
+  return steps.map((s, i) => i < k ? { ...s, seats: seats[i] } : {
+    ...s, seats: seats[i].with(a, seats[i][b]).with(b, seats[i][a]),
+    ...(s.shift && { shift: s.shift.with(a, s.shift[b]).with(b, s.shift[a]) }),
+  });
+}
+
+// Que una voz llegue `beats` negras tarde a un acorde, o antes si es negativo. Con cero, a tiempo.
+export function setShift(steps, k, v, beats, tuning) {
+  const { n } = seatsOf(steps, tuning);
+  const shift = Array.from({ length: n }, (_, u) => (u === v ? beats : steps[k].shift?.[u] ?? 0));
+  return steps.with(k, { ...steps[k], shift: shift.some(Boolean) ? shift : null });
 }
 
 export function toggleLock(steps, k, v, tuning) {
@@ -735,7 +752,7 @@ export function fingerings(steps, k, tuning) {
 // un <g class="vnode"> con data-voice y data-step, para quien lo monte.
 export function contourSvg(lines, heads, { outside = [], sel = null, roles = [] } = {}) {
   const CW = 118, TOP = 96, ST = 9, X0 = 58;
-  const all = [...lines.flat().filter(Boolean).map(c => c.midi), ...outside.flatMap(o => o.midis)];
+  const all = [...lines.flat().filter(Boolean).map(c => c.midi), ...outside.flatMap(o => o.midis.filter(m => m !== null))];
   const hi = Math.max(...all), lo = Math.min(...all);
   const y = midi => TOP + 14 + (hi - midi) * ST;
   const W = X0 * 2 + CW * (heads.length - 1), H = y(lo) + 18;
@@ -743,7 +760,7 @@ export function contourSvg(lines, heads, { outside = [], sel = null, roles = [] 
   // Dos notas a menos de dos semitonos se pisarían: la segunda se corre a un lado.
   const xs = heads.map((_, k) => {
     const col = [...lines.map((l, v) => ({ id: v, midi: l[k]?.midi })), ...outside.map((o, i) => ({ id: `o${i}`, midi: o.midis[k] }))]
-      .filter(c => c.midi !== undefined).sort((a, b) => b.midi - a.midi);
+      .filter(c => c.midi != null).sort((a, b) => b.midi - a.midi);
     const at = new Map();
     let side = 0;
     col.forEach((c, i) => {
@@ -766,9 +783,9 @@ export function contourSvg(lines, heads, { outside = [], sel = null, roles = [] 
     + `<text x="${x}" y="${y(midi) + 3.5}" text-anchor="middle" font-size="10">${text}</text>`;
   outside.forEach((o, i) => {
     o.midis.forEach((m, k) => {
-      if (k) edge(`outside ${o.cls}`, xs[k - 1].get(`o${i}`), o.midis[k - 1], xs[k].get(`o${i}`), m, "");
+      if (k && m !== null && o.midis[k - 1] !== null) edge(`outside ${o.cls}`, xs[k - 1].get(`o${i}`), o.midis[k - 1], xs[k].get(`o${i}`), m, "");
     });
-    o.midis.forEach((m, k) => el.push(`<g class="onode ${o.cls}">${box(xs[k].get(`o${i}`), m, pitchName(m))}</g>`));
+    o.midis.forEach((m, k) => m !== null && el.push(`<g class="onode ${o.cls}">${box(xs[k].get(`o${i}`), m, pitchName(m))}</g>`));
   });
   lines.forEach((line, v) => {
     const on = sel ? (sel.voice === v ? " on" : " off") : "";
