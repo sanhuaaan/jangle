@@ -488,3 +488,9 @@ melodía con los mismos fragmentos y la misma afinación; en melodías de más d
 
 **Lo que queda abierto:** los pesos son a ojo y nadie los ha afinado tocando; no se sabe qué duración tiene cada acorde, así que el reposo solo se busca al final; una línea interior no pasa de una voz a otra; solo
 en afinación estándar, como toda la pestaña; y la base de datos de diagramas tiene digitaciones con notas ajenas (Gadd9 como xx3214) que este criterio descarta, pero los otros seis todavía pueden enseñar.
+
+### De Melodía a la progresión — hecha (2026-12-24)
+
+«Enviar a progresión» en todas las armonizaciones enteras. **Lo que queda abierto:** `5`, `9sus4` y `maj7#11` no están en la base de datos de diagramas, y con uno solo Cejilla se queda sin
+arreglos para toda la progresión (se avisa al enviar); Cejilla enseña el nombre de una inversión, pero sus diagramas no garantizan ese bajo, ya antes de esto; y el modo se cuenta, pero
+las reglas siguen estimando una tonalidad mayor.

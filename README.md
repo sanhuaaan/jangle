@@ -315,6 +315,14 @@ una vez con cada enfoque, con su mapa de voces.
 El acorde elegido se ve en un mástil y se retoca pulsando trastes; entonces pasa a llamarse como lo que suena. Lo
 elegido se guarda en este navegador, aparte de la melodía, y solo vale en la afinación en la que se eligió.
 
+### Llevarla a la progresión
+
+Cada recorrido, cada solución de *Explorar* y cada manera de conducir las voces lleva **Enviar a progresión**, y lo elegido fragmento a fragmento también. La secuencia pasa al
+campo de arriba por el mismo camino que «usar estos acordes», así que es una progresión corriente: se edita, va en la URL y la leen Cejilla, Sustituciones y Afinaciones. Si allí
+había otra, se enseña y se pregunta antes de cambiarla. Encima queda dicho de dónde viene y alrededor de qué centro y modo (*De tu melodía · Color · alrededor de A dórico*).
+
+Va un acorde por fragmento, con sus tensiones y con el bajo si no es la fundamental (`progressionOf`). No van las digitaciones ni la melodía: un cifrado no las cuenta.
+
 ### Las voces
 
 Con acorde en todos los fragmentos, la secuencia se lee en horizontal: **cada nota de la guitarra es parte de una línea**.

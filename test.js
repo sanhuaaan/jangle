@@ -8,7 +8,7 @@ import { reharmonizations, pairVoices, PRESETS } from "./reharm.js";
 import { capoSuggestions, capoArrangements, melodicArrangements, shapeSymbol, colorCapo } from "./capo.js";
 import { parseSearch, parseTab, suggestionSlug, decodeEntities } from "./song.js";
 import { findShape, shapeSvg, fretboardSvg, openString, absoluteFrets, playablePositions, positionsOf, STRINGS, TUNINGS, MAX_FRET } from "./guitar.js";
-import { NOTES, KEYS } from "./notes.js";
+import { NOTES, KEYS, noteName } from "./notes.js";
 import { identify, soundingNotes, degreeName, spell } from "./identify.js";
 import { generateShapes, tuningArrangements, playable } from "./generate.js";
 import {
@@ -33,7 +33,7 @@ import {
   gridSvg, overlaySvg, tracksOf, linksOf, silencesOf, pedalsOf, crossingsOf, motionsOf, noteAt, cellAt, momentAt, tensionsAt, tensionText, chordAt, diffOf, intervalName,
 } from "./arrange.js";
 import { createPlayer, due } from "./sound.js";
-import { carryChoices, MODES, modeChords, lendersOf, natureOf, natureText, voiceChord } from "./harmonize.js";
+import { carryChoices, progressionOf, MODES, modeChords, lendersOf, natureOf, natureText, voiceChord } from "./harmonize.js";
 import { PROFILES, explore, distance, storyOf, highlights, compareRow, readExplore, weightsOf } from "./counterpoint.js";
 import { originOf, relationOf, structureOf, optionsAt, SOURCES } from "./harmonize.js";
 import {
@@ -2540,4 +2540,44 @@ test("línea melódica: es otra respuesta que las de línea y la de movimiento m
 
 test("línea melódica: un solo acorde no rompe nada", () => {
   for (const voice of ["top", "inner"]) assert.ok(melodicArrangements(guitarDb, parseProgression("C"), 7, voice)[0].lines[0].line.length === 1);
+});
+
+// ── De Melodía a la progresión ──────────────────────────────────────────────
+
+test("enviar a progresión: lo que sale lo leen todas las herramientas", () => {
+  for (const melody of ["D4 F#4 A4 C#5 B4 A4", "A4 C5 B4 G4 E4 A4", "Eb4 Gb4 Bb4 Ab4"]) {
+    const fragments = fragmentsOf(lineOf(melody));
+    for (const a of APPROACHES) {
+      const path = pathFor(fragments, D_MAJOR, approach(a.id), STANDARD);
+      const symbols = progressionOf(path, fragments, STANDARD);
+      assert.equal(symbols.length, path.length);
+      // El camino de verdad: el campo, y la URL ida y vuelta.
+      const back = decodeURIComponent(encodeURIComponent(symbols.join("-"))).replaceAll("-", " ");
+      const progression = parseProgression(back);
+      assert.deepEqual(progression.map(c => c.symbol), symbols);
+      symbols.forEach((s, i) => {
+        const [chord, bass] = s.split("/");
+        assert.equal(chord, path[i].symbol, "la tensión se conserva");
+        const low = noteName(Math.min(...path[i].midis));
+        if (bass) assert.equal(bass, low, `${s}: el bajo es ${low}`);
+        else if (path[i].midis.some(m => m % 12 === Note.chroma(progression[i].tonic))) assert.equal(Note.chroma(low), Note.chroma(progression[i].tonic), s);
+      });
+      const drawn = symbols.every(s => findShape(guitarDb, s));
+      assert.equal(capoArrangements(guitarDb, progression).length > 0, drawn, back);
+      assert.equal(melodicArrangements(guitarDb, progression).length > 0, drawn, back);
+      assert.equal(tuningArrangements(progression, [TUNINGS[0]]).length, 1, back);
+      assert.ok(suggest(progression));
+    }
+  }
+});
+
+test("enviar a progresión: inversiones, huecos y acordes retocados", () => {
+  const [f] = fragmentsOf(lineOf("G4"));
+  const steps = [
+    { symbol: "C", frets: [0, 3, 2, 0, 1, 0] },                        // C/E
+    null,                                                             // sin acorde
+    { symbol: null, under: "G7", frets: [3, -1, -1, 0, -1, 3] },       // solo soles: no es un acorde
+    { symbol: null, under: "C", frets: [-1, 0, 2, 2, 1, 0] },          // retocado hasta sonar Am
+  ];
+  assert.deepEqual(progressionOf(steps, steps.map(() => f), STANDARD), ["C/E", "G7", "Am"]);
 });

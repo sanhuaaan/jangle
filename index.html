@@ -477,6 +477,9 @@
     #harmony .relations .color { color: var(--accent-soft); }
     #harmony .relations .rub { color: #d98c6b; }
     #harmony .relations .double { color: var(--muted); }
+    #harmony .sent:empty { display: none; }
+    #harmony .sent { margin: 0.4rem 0; font-weight: normal; }
+    #harmony-send .cuts { margin: 0.5rem 0 0; }
     #harmony-paths { list-style: none; padding: 0; margin: 0; }
     #harmony-paths > li { padding: 0.6rem 0; border-bottom: var(--line) solid var(--separator); }
     /* Voces: el recorrido dibujado, los planes y las maneras de conducir. */
@@ -965,6 +968,7 @@
       </form>
       <h3>Fragmento a fragmento</h3>
       <div id="harmony-fragments"></div>
+      <div id="harmony-send" hidden></div>
       <div id="harmony-detail"></div>
       <div id="harmony-chosen" hidden>
         <div id="harmony-board" class="board"></div>

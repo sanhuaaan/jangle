@@ -25,7 +25,7 @@ import {
 import { createPlayer } from "./sound.js";
 import {
   APPROACHES, REGISTERS, ROLES, keyOf, fragmentsOf, proposeFor, pathFor, describe, readHarmony, writeHarmony, SOURCES,
-  carryChoices, MODES, keyName, modeChords, natureText, structureOf, voiceChord,
+  carryChoices, progressionOf, MODES, keyName, modeChords, natureText, structureOf, voiceChord,
 } from "./harmonize.js";
 import { voicingOf, playable } from "./generate.js";
 import { PROFILES, COLUMNS, readExplore, explore, distance, storyOf, highlights, compareRow } from "./counterpoint.js";
@@ -229,8 +229,10 @@ function transposeTo(target) {
 // seguir trasteando desde ahí; atrás deshace. `openAt` dice qué acorde dejar
 // abierto en Sustituciones, para seguir con el que se estaba mirando.
 let openSub = null;
-function useProgression(symbols, openAt = null) {
+// `from`, si se da, cuenta encima de la progresión de dónde ha salido.
+function useProgression(symbols, openAt = null, from = null) {
   input.value = symbols.join(" ");
+  if (from) songContext = { label: from, chords: input.value };
   openSub = openAt;
   form.requestSubmit();
 }
@@ -1173,6 +1175,7 @@ const harmonyKey = document.querySelector("#harmony-key");
 const harmonyApproaches = document.querySelector("#harmony-approaches");
 const harmonyWhy = document.querySelector("#harmony-why");
 const harmonyFragments = document.querySelector("#harmony-fragments");
+const harmonySend = document.querySelector("#harmony-send");
 const harmonyDetail = document.querySelector("#harmony-detail");
 const harmonyProposals = document.querySelector("#harmony-proposals");
 const harmonyMore = document.querySelector("#harmony-more");
@@ -1248,6 +1251,16 @@ function renderHarmony(what) {
     if (c.type === "range") c.value = opt[c.name] * 100;
     else if (c.type === "checkbox") c.checked = opt[c.name];
     else if (c.name) c.value = opt[c.name];
+  }
+
+  // Lo elegido, sea como sea que se haya montado, también se puede llevar.
+  const picked = fragments.map(chosenFor), empty = picked.filter(c => !c).length;
+  harmonySend.hidden = empty === picked.length;
+  if (!harmonySend.hidden) {
+    const [send, answer] = sendParts("lo elegido", picked, fragments);
+    const row = p("cuts", "Lo elegido: ");
+    row.append(send, empty ? ` ${plural(empty, "fragmento sin acorde se salta", "fragmentos sin acorde se saltan")}.` : "");
+    harmonySend.replaceChildren(row, answer);
   }
 
   harmonyFragments.replaceChildren(...fragments.map((f, i) => {
@@ -1429,6 +1442,37 @@ function harmonyPicked() {
   renderHarmony();
 }
 
+// Llevarse una armonización al campo de arriba, por el mismo camino que «usar estos
+// acordes». Si allí hay otra progresión se enseña y se pregunta antes de cambiarla: en el
+// móvil el campo no está a la vista desde aquí abajo. Devuelve el botón y el sitio donde contesta.
+const LEADS = [["tab-capo", "Cejilla"], ["tab-subs", "Sustituciones"], ["tab-retune", "Afinaciones"]];
+function sendParts(name, steps, fragments) {
+  const symbols = progressionOf(steps, fragments, tuning.midis), text = symbols.join(" ");
+  const answer = p("why sent", "");
+  answer.setAttribute("role", "status");
+  const send = () => {
+    useProgression(symbols, null, `De tu melodía · ${name} · alrededor de ${keyName(now.key)}`);
+    const bare = db ? [...new Set(symbols.filter(s => !playablePositions(db, s, 1).length))] : [];
+    answer.replaceChildren(`Ya es tu progresión: ${text}. Seguir en `, ...LEADS.flatMap(([id, label]) => [button(label, `Abrir ${label} con esta progresión`, () => {
+      const tab = document.querySelector(`#${id}`);
+      tab.checked = true;
+      tab.dispatchEvent(new Event("change", { bubbles: true }));
+      scrollTo(0, 0);
+    }), " "]));
+    if (bare.length) answer.append(`No hay diagramas de ${bare.join(" ni ")}, y sin ellos Cejilla solo enseña colores, no cómo tocarla: si la quieres ahí, simplifícalo${bare.length > 1 ? "s" : ""} en el campo.`);
+    answer.querySelector("button").focus({ preventScroll: true });
+  };
+  const ask = button("Enviar a progresión", `Poner ${text} en la progresión de arriba`, () => {
+    const there = input.value.trim().split(/[\s|,]+/).join(" ");
+    if (!there || there === text) { send(); return; }
+    answer.replaceChildren(`Ahora tienes ${there}. `, button("cambiarla", `Poner ${text} en su lugar`, send), " ",
+      button("dejarla", "No tocar la progresión de arriba", () => { answer.replaceChildren(); ask.focus(); }));
+    answer.querySelector("button").focus({ preventScroll: true });
+  });
+  ask.disabled = !symbols.length;
+  return [ask, answer];
+}
+
 function pathCard(name, fragments, path) {
   const li = el("li");
   li.append(el("strong", { textContent: name }));
@@ -1442,7 +1486,8 @@ function pathCard(name, fragments, path) {
     harmonyPicked();
   });
   const steps = path.map((v, i) => ({ ...v, sounding: v.symbol, joint: describe(v.symbol, v.frets, fragments[i], tuning.midis).joint, melody: fragments[i].notes.map(n => n.name).join(" ") }));
-  li.append(" ", use, " ", listenButton(name, path.map(v => ({ symbol: v.symbol, frets: v.frets })), fragments),
+  const [send, answer] = sendParts(name, path, fragments);
+  li.append(" ", use, " ", listenButton(name, path.map(v => ({ symbol: v.symbol, frets: v.frets })), fragments), " ", send, answer,
     chartOf(steps, { midis: tuning.midis, under: s => `${s.melody} → ${s.joint}` }),
     continuityDetails(steps, steps.map(s => s.symbol), tuning.midis));
   return li;
@@ -2745,12 +2790,13 @@ const wayCard = (s, out, fragments) => solutionCard({ name: s.name, why: s.why, 
 function solutionCard({ name, why, steps, fragments, key, count }, pick) {
   const li = el("li");
   const head = el("p", { className: "head" });
-  head.append(name, " ", listenButton(name, steps, fragments), " ", button("elegir", `Poner esta: ${name.toLowerCase()}`, pick));
+  const [send, answer] = sendParts(name, steps, fragments);
+  head.append(name, " ", listenButton(name, steps, fragments), " ", button("elegir", `Poner esta: ${name.toLowerCase()}`, pick), " ", send);
   const chart = steps.map((x, i) => {
     const d = describe(x.symbol, x.frets, fragments[i], tuning.midis);
     return { ...x, sounding: d.symbol, changed: x.altered, joint: d.joint };
   });
-  li.append(head, p("why", why), chartOf(chart, { midis: tuning.midis, under: x => (x.altered ? `sobre ${x.under}` : `suena ${x.joint}`) }), linesText(steps),
+  li.append(head, answer, p("why", why), chartOf(chart, { midis: tuning.midis, under: x => (x.altered ? `sobre ${x.under}` : `suena ${x.joint}`) }), linesText(steps),
     storyList(steps, { fragments, key }, count), ...reportText(report(steps, tuning.midis, fragments.map(f => f.main.midi))));
   return li;
 }

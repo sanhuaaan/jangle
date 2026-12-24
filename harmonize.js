@@ -568,6 +568,24 @@ export function describe(symbol, frets, fragment, tuning) {
   };
 }
 
+// Una armonización como progresión corriente: un símbolo por acorde, con lo que toca la
+// guitarra (sin la melodía) y su bajo si no es la fundamental. Lo que solo existe aquí —qué
+// voz va en cada cuerda, los desfases, el bajo externo— no cabe en un cifrado. Un acorde
+// retocado se llama como suena, y si eso no se puede escribir, como el acorde del que salió.
+export function progressionOf(steps, fragments, tuning) {
+  const legible = symbol => symbol && !/[\s|,-]/.test(symbol) && Chord.get(symbol).tonic;
+  return steps.flatMap((step, i) => {
+    if (!step) return []; // un fragmento sin acorde
+    const d = describe(step.symbol, step.frets, fragments[i], tuning);
+    // Con una sola nota distinta no hay acorde que leer: su letra parecería una tríada.
+    const read = d && (step.symbol || d.guitar.length > 1) && legible(d.symbol) ? d.symbol : null;
+    const symbol = read ?? step.under;
+    if (!legible(symbol)) return [];
+    const whole = read && d.inversion && !read.includes("/") ? `${read}/${d.inversion}` : symbol;
+    return [legible(whole) ? whole : symbol];
+  });
+}
+
 // ── Lo elegido, en este navegador ───────────────────────────────────────────
 // Va aparte de la pieza: la melodía es lo dado y esto, una lectura suya. Cada
 // elección es { symbol, under, frets, tuning, seats, locked } por fragmento: `symbol` null si es
